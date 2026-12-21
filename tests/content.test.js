@@ -166,6 +166,27 @@ describe('YouTubeSpeedController', () => {
         expect(document.getElementById('main').playbackRate).toBe(2.3);
     });
 
+    it('keeps the previous speed while the next video is still being looked up', async () => {
+        setUrl('/shorts/CCCCCCCCCCC');
+        document.body.innerHTML = `
+            <ytd-reel-video-renderer is-active>
+                <yt-reel-channel-bar-view-model><a>@someone</a></yt-reel-channel-bar-view-model>
+                <video id="short"></video>
+            </ytd-reel-video-renderer>`;
+        const controller = await settle(load());
+        const video = document.getElementById('short');
+        expect(video.playbackRate).toBe(2.3);
+
+        // Swipe: URL changes before the next Short's channel is rendered
+        setUrl('/shorts/DDDDDDDDDDD');
+        document.querySelector('yt-reel-channel-bar-view-model').innerHTML = '';
+        document.dispatchEvent(new Event('yt-navigate-finish'));
+        video.playbackRate = 1; // player reset for the new media
+        video.dispatchEvent(new Event('ratechange'));
+        expect(video.playbackRate).toBe(2.3);
+        controller.refreshToken++; // abandon the pending lookup
+    });
+
     it('sets defaultPlaybackRate so a silent media reset keeps the speed', async () => {
         setUrl('/watch?v=AAAAAAAAAAA');
         document.body.innerHTML = watchPage({

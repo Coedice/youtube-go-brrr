@@ -113,9 +113,10 @@ class YouTubeSpeedController {
         const videoId = this.getVideoId();
         if (videoId !== this.currentVideoId) {
             // New video: forget any manual speed from the last one
+            // Keep the previous target until the new one is known, so the
+            // player's reset during the lookup doesn't drop to 1x
             this.currentVideoId = videoId;
             this.userSpeed = null;
-            this.targetSpeed = null;
             this.openLoadWindow();
         }
 
