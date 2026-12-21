@@ -320,9 +320,13 @@ class PopupManager {
                 );
                 // Try to inject content script manually
                 try {
+                    await chrome.scripting.insertCSS({
+                        target: { tabId: tab.id },
+                        files: ['src/player-ui.css'],
+                    });
                     await chrome.scripting.executeScript({
                         target: { tabId: tab.id },
-                        files: ['src/constants.js', 'src/content.js'],
+                        files: ['src/constants.js', 'src/content.js', 'src/player-ui.js'],
                     });
                     console.log('YouTube Go Brrr popup: Content script injected successfully');
                     // Wait a bit for script to initialize
