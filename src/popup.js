@@ -87,9 +87,6 @@ class PopupManager {
 
         // Load default speed
         this.defaultSpeedInput.value = this.snapSpeed(settings[STORAGE_KEYS.DEFAULT_SPEED]);
-
-        // Load video info and rules
-        await this.loadCurrentVideoInfo();
     }
 
     async getStorageSettings() {
@@ -149,11 +146,7 @@ class PopupManager {
 
     async handleGenreToggle() {
         await this.handleRuleToggle('genre', {
-            identifier:
-                this.currentGenres?.length > 0
-                    ? this.currentGenres[0].charAt(0).toUpperCase() +
-                      this.currentGenres[0].slice(1).toLowerCase()
-                    : null,
+            identifier: this.currentGenres?.length > 0 ? this.currentGenres[0] : null,
             toggle: this.genreRuleToggle,
             speedInput: this.currentGenreSpeed,
             speedContainer: document.getElementById('current-genre-speed').parentElement,
@@ -163,11 +156,7 @@ class PopupManager {
 
     async handleGenreSpeedChange() {
         await this.handleSpeedChange('genre', {
-            identifier:
-                this.currentGenres?.length > 0
-                    ? this.currentGenres[0].charAt(0).toUpperCase() +
-                      this.currentGenres[0].slice(1).toLowerCase()
-                    : null,
+            identifier: this.currentGenres?.length > 0 ? this.currentGenres[0] : null,
             toggle: this.genreRuleToggle,
             speedInput: this.currentGenreSpeed,
             settingsKey: 'genreSpeeds',
@@ -211,7 +200,7 @@ class PopupManager {
                 if (type === 'video' && !settings[settingsKey]) {
                     settings[settingsKey] = {};
                 }
-                settings[settingsKey][identifier] = speed;
+                settings[settingsKey][this.ruleKey(settings[settingsKey], identifier)] = speed;
                 await this.saveStorageSettings(settings);
                 await this.notifyContentScript();
             } catch (error) {
@@ -223,7 +212,13 @@ class PopupManager {
             try {
                 const settings = await this.getStorageSettings();
                 if (settings[settingsKey]) {
-                    delete settings[settingsKey][identifier];
+                    // Remove every spelling of this rule, e.g. "Film & animation"
+                    // saved by older versions alongside "Film & Animation"
+                    for (const key of Object.keys(settings[settingsKey])) {
+                        if (key.toLowerCase() === identifier.toLowerCase()) {
+                            delete settings[settingsKey][key];
+                        }
+                    }
                 }
                 await this.saveStorageSettings(settings);
                 await this.notifyContentScript();
@@ -246,7 +241,7 @@ class PopupManager {
             if (type === 'video' && !settings[settingsKey]) {
                 settings[settingsKey] = {};
             }
-            settings[settingsKey][identifier] = speed;
+            settings[settingsKey][this.ruleKey(settings[settingsKey], identifier)] = speed;
             await this.saveStorageSettings(settings);
             await this.notifyContentScript();
         } catch (error) {
@@ -327,7 +322,7 @@ class PopupManager {
                 try {
                     await chrome.scripting.executeScript({
                         target: { tabId: tab.id },
-                        files: ['src/content.js'],
+                        files: ['src/constants.js', 'src/content.js'],
                     });
                     console.log('YouTube Go Brrr popup: Content script injected successfully');
                     // Wait a bit for script to initialize
@@ -428,9 +423,7 @@ class PopupManager {
                 this.currentGenres = genreResponse.genres;
 
                 // Format genres for display (capitalize first letter)
-                const displayGenres = this.currentGenres
-                    .map((g) => g.charAt(0).toUpperCase() + g.slice(1).toLowerCase())
-                    .join(', ');
+                const displayGenres = this.currentGenres.join(', ');
 
                 this.currentGenreName.textContent = displayGenres;
                 this.currentGenreContainer.style.display = 'block';
@@ -442,11 +435,12 @@ class PopupManager {
                 let matchedGenres = [];
 
                 for (const genre of this.currentGenres) {
-                    const capitalizedGenre =
-                        genre.charAt(0).toUpperCase() + genre.slice(1).toLowerCase();
-                    const genreRule = settings[STORAGE_KEYS.GENRE_SPEEDS][capitalizedGenre];
+                    const genreRule =
+                        settings[STORAGE_KEYS.GENRE_SPEEDS][
+                            this.ruleKey(settings[STORAGE_KEYS.GENRE_SPEEDS], genre)
+                        ];
                     if (genreRule !== undefined) {
-                        matchedGenres.push(capitalizedGenre);
+                        matchedGenres.push(genre);
                         if (lowestSpeed === null || genreRule < lowestSpeed) {
                             lowestSpeed = genreRule;
                         }
@@ -489,7 +483,10 @@ class PopupManager {
                 console.log('YouTube Go Brrr popup: Set channel:', this.currentChannel);
 
                 // Check if channel rule exists
-                const channelRule = settings[STORAGE_KEYS.CHANNEL_SPEEDS][this.currentChannel];
+                const channelRule =
+                    settings[STORAGE_KEYS.CHANNEL_SPEEDS][
+                        this.ruleKey(settings[STORAGE_KEYS.CHANNEL_SPEEDS], this.currentChannel)
+                    ];
                 if (channelRule !== undefined) {
                     this.channelRuleToggle.checked = true;
                     this.currentChannelSpeed.value = this.snapSpeed(channelRule);
@@ -654,6 +651,17 @@ class PopupManager {
         const div = document.createElement('div');
         div.textContent = text;
         return div.innerHTML;
+    }
+
+    /**
+     * The stored key for a rule, matched case-insensitively like the content
+     * script does, so the popup shows and edits the rule that is in effect.
+     */
+    ruleKey(rules, name) {
+        const existing = Object.keys(rules || {}).find(
+            (key) => key.toLowerCase() === name.toLowerCase()
+        );
+        return existing === undefined ? name : existing;
     }
 
     snapSpeed(value) {

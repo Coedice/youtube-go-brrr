@@ -19,11 +19,19 @@ const SPEED_STEP = 0.1;
 const NORMAL_SPEED = 1;
 
 // Timing/Delays (in milliseconds)
-const NAVIGATION_DELAY = 100;
 const CHANNEL_RESOLVE_DELAY = 500;
 const MAX_CHANNEL_RESOLVE_ATTEMPTS = 10;
 const CONTENT_SCRIPT_INJECTION_WAIT = 1000;
 const STATUS_MESSAGE_TIMEOUT = 2000;
+// After new media starts loading, rate changes we didn't make are the player
+// resetting the rate, not the user
+const MEDIA_LOAD_WINDOW = 3000;
+
+// Media events that mean a video has (re)loaded or started playing
+const MEDIA_LOAD_EVENTS = ['emptied', 'loadstart', 'loadedmetadata', 'canplay', 'playing'];
+
+// Playback rates closer than this count as equal
+const SPEED_EPSILON = 0.001;
 
 // Video ID Display
 const VIDEO_ID_DISPLAY_LENGTH = 6;
@@ -62,42 +70,34 @@ const PATTERNS = {
     // URL patterns
     HANDLE: /\/(@[^/?#]+)/,
     CHANNEL_ID: /\/channel\/([^/?#]+)/,
-    // Category extraction pattern
-    CATEGORY: /"playerMicroformatRenderer"\s*:\s*\{[\s\S]*?"category"\s*:\s*"([^"]+)"/,
     // Unicode escape pattern
     UNICODE_ESCAPE: /\\u[\dA-Fa-f]{4}/g,
 };
 
 // DOM Selectors
 const SELECTORS = {
-    // Video element
     VIDEO: 'video',
-    // Channel selectors (in priority order)
-    CHANNEL_PRIMARY: '.ytd-channel-name > ytd-channel-name > a',
-    CHANNEL_ALTERNATES: [
-        'ytd-video-owner-renderer a',
-        '#owner-name a',
-        '#channel-name a',
-        'ytd-reel-player-header-renderer a',
-        'ytd-reel-player-overlay-renderer a',
-        '.ytd-channel-name a',
+    // The player's JSON-LD, which YouTube rewrites on every in-app navigation
+    MICROFORMAT_JSON_LD: 'player-microformat-renderer script[type="application/ld+json"]',
+    // Server-rendered microformat, only accurate for the first page loaded
+    VIDEO_ID_META: '#watch7-content meta[itemprop="identifier"]',
+    GENRE_META: '#watch7-content meta[itemprop="genre"]',
+    // The watch page; its video-id attribute says which video it shows
+    WATCH_PAGE: 'ytd-watch-flexy',
+    WATCH_CHANNEL: [
+        'ytd-watch-metadata #owner ytd-channel-name a',
+        'ytd-video-owner-renderer ytd-channel-name a',
+        '#owner #channel-name a',
     ],
-    // Metadata selectors
-    JSON_LD: 'script[type="application/ld+json"]',
-    GENRE_META: 'meta[itemprop="genre"]',
-    CHANNEL_ID_META: 'meta[itemprop="channelId"]',
-    AUTHOR_META: 'meta[itemprop="author"], meta[name="author"]',
-};
-
-// MutationObserver config
-const MUTATION_OBSERVER_CONFIG = {
-    childList: true,
-    subtree: true,
+    SHORTS_CHANNEL: [
+        'ytd-reel-video-renderer[is-active] yt-reel-channel-bar-view-model a',
+        'ytd-reel-video-renderer[is-active] #channel-name a',
+        'yt-reel-channel-bar-view-model a',
+    ],
 };
 
 // DOM Events
 const DOM_EVENTS = {
-    DOM_CONTENT_LOADED: 'DOMContentLoaded',
     POP_STATE: 'popstate',
     YT_NAVIGATE_FINISH: 'yt-navigate-finish',
 };
@@ -112,18 +112,19 @@ const EXPORTED_CONSTANTS = {
     MAX_SPEED,
     SPEED_STEP,
     NORMAL_SPEED,
-    NAVIGATION_DELAY,
     CHANNEL_RESOLVE_DELAY,
     MAX_CHANNEL_RESOLVE_ATTEMPTS,
     CONTENT_SCRIPT_INJECTION_WAIT,
     STATUS_MESSAGE_TIMEOUT,
+    MEDIA_LOAD_WINDOW,
+    MEDIA_LOAD_EVENTS,
+    SPEED_EPSILON,
     VIDEO_ID_DISPLAY_LENGTH,
     STORAGE_KEYS,
     STORAGE_AREA,
     MESSAGE_ACTIONS,
     PATTERNS,
     SELECTORS,
-    MUTATION_OBSERVER_CONFIG,
     DOM_EVENTS,
 };
 

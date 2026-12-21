@@ -1,345 +1,316 @@
 /**
- * Content script - runs on YouTube pages to control video playback speed
- * Injected into the page context to access video element
+ * Content script - runs on YouTube pages to control video playback speed.
+ *
+ * Runs in Chrome's isolated world, so page globals such as
+ * window.ytInitialPlayerResponse are not visible here and patching
+ * history.pushState has no effect on YouTube's own navigation. Everything
+ * below works from the DOM and DOM events only.
  */
 
 class YouTubeSpeedController {
     constructor() {
-        console.log('YouTube Go Brrr content: Controller constructor called');
-        this.lastAppliedSpeed = null;
-        this.checkInterval = null;
-        this.videoElement = null;
-        this.lastUrl = window.location.href;
+        // Speed the extension wants for the current video (null until known)
+        this.targetSpeed = null;
+        // Speed the user picked by hand in YouTube's own controls, if any
+        this.userSpeed = null;
+        // The video the current targetSpeed was worked out for
+        this.currentVideoId = null;
+        // Bumped on every refresh so a slow, stale refresh can't win a race
+        this.refreshToken = 0;
+        // Until this time, a rate change we didn't make is the player resetting
+        // the rate on new media, not the user
+        this.loadWindowUntil = 0;
+        // This copy's own runtime: its id disappears once the extension is
+        // reloaded or updated and this script is orphaned
+        this.runtime = chrome.runtime;
         this.init();
     }
 
     init() {
-        console.log('YouTube Go Brrr content: init() called, URL:', window.location.href);
-        // Listen for messages from popup
-        chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-            console.log('YouTube Go Brrr content: Received message:', request.action);
+        chrome.runtime.onMessage.addListener((request, sender, sendResponse) =>
+            this.handleMessage(request, sendResponse)
+        );
 
-            if (request.action === MESSAGE_ACTIONS.PING) {
-                console.log('YouTube Go Brrr content: Received ping, responding');
-                sendResponse({ status: 'ready' });
-                return;
-            }
-
-            if (request.action === MESSAGE_ACTIONS.GET_SPEED) {
-                console.log(
-                    'YouTube Go Brrr content: Returning speed:',
-                    this.lastAppliedSpeed || NORMAL_SPEED
-                );
-                sendResponse({ speed: this.lastAppliedSpeed || NORMAL_SPEED });
-                return;
-            }
-
-            if (request.action === MESSAGE_ACTIONS.GET_VIDEO_INFO) {
-                this.extractVideoInfo().then((videoInfo) => {
-                    console.log('YouTube Go Brrr content: Returning video info:', videoInfo);
-                    sendResponse(videoInfo);
-                });
-                return true; // Keep the channel open for async response
-            }
-
-            if (request.action === MESSAGE_ACTIONS.REAPPLY_SPEED) {
-                console.log(
-                    'YouTube Go Brrr content: Reapplying speed, isDisabled:',
-                    request.isDisabled
-                );
-                if (request.isDisabled !== undefined) {
-                    // Use the disabled state from the message to avoid race conditions with storage
-                    this.applySpeedWithDisabledState(request.isDisabled);
-                } else {
-                    // Fallback to reading from storage if isDisabled not provided
-                    this.applySpeed();
-                }
-                sendResponse({ success: true });
-                return;
-            }
-
-            if (request.action === MESSAGE_ACTIONS.GET_VIDEO_ID) {
-                const videoId = this.getVideoId();
-                console.log('YouTube Go Brrr content: Returning video ID:', videoId);
-                sendResponse({ videoId });
-                return;
-            }
-
-            if (request.action === MESSAGE_ACTIONS.GET_CHANNEL_INFO) {
-                console.log('YouTube Go Brrr content: Getting channel info...');
-                // Resolve channel asynchronously to allow late-loading DOM
-                this.resolveChannelName().then((channel) => {
-                    console.log('YouTube Go Brrr content: Resolved channel:', channel);
-                    sendResponse({ channel });
-                });
-                return true; // async response
-            }
-
-            if (request.action === MESSAGE_ACTIONS.GET_GENRE_INFO) {
-                console.log('YouTube Go Brrr content: Getting genre info...');
-                const genres = this.extractGenres();
-                console.log('YouTube Go Brrr content: Extracted genres:', genres);
-                sendResponse({ genres });
-                return;
-            }
-        });
-
-        // Listen for storage changes to update speed when settings are edited
         chrome.storage.onChanged.addListener((changes, areaName) => {
             if (areaName === STORAGE_AREA) {
-                this.applySpeed();
+                this.refresh();
             }
         });
 
-        // Apply speed once when video appears
-        this.setupVideoObserver();
+        // YouTube is a single-page app: these fire on every in-app navigation,
+        // including playlist next, autoplay and swiping between Shorts.
+        document.addEventListener(DOM_EVENTS.YT_NAVIGATE_FINISH, () => this.refresh());
+        window.addEventListener(DOM_EVENTS.POP_STATE, () => this.refresh());
 
-        // Listen for YouTube's SPA navigation (client-side routing)
-        this.setupNavigationListener();
+        // Media events don't bubble, but a capturing listener on the document
+        // still sees them for every <video>, including ones added later (the
+        // hover preview player, the Shorts player, ad media).
+        for (const type of MEDIA_LOAD_EVENTS) {
+            document.addEventListener(type, (e) => this.onMediaEvent(e), true);
+        }
+        document.addEventListener('ratechange', (e) => this.onRateChange(e), true);
+
+        // YouTube sometimes swaps in a brand-new <video> (Shorts, previews),
+        // which starts at 1x before it has any media to fire events for.
+        new MutationObserver((mutations) => this.onMutations(mutations)).observe(
+            document.documentElement,
+            { childList: true, subtree: true }
+        );
+
+        this.refresh();
     }
 
-    setupNavigationListener() {
-        // Detect URL changes for YouTube's SPA navigation
-        const checkUrlChange = () => {
-            const currentUrl = window.location.href;
-            if (currentUrl !== this.lastUrl) {
-                this.lastUrl = currentUrl;
-                // Reset state and reapply speed for new video
-                this.lastAppliedSpeed = null;
-                // Wait a bit for YouTube to update the video element
-                setTimeout(() => this.applySpeed(), NAVIGATION_DELAY);
-            }
-        };
+    handleMessage(request, sendResponse) {
+        if (!this.isContextValid()) return;
 
-        // Listen to history API changes (pushState/replaceState)
-        const originalPushState = history.pushState;
-        const originalReplaceState = history.replaceState;
-
-        history.pushState = function (...args) {
-            originalPushState.apply(this, args);
-            checkUrlChange();
-        };
-
-        history.replaceState = function (...args) {
-            originalReplaceState.apply(this, args);
-            checkUrlChange();
-        };
-
-        // Also listen to popstate for back/forward navigation
-        window.addEventListener(DOM_EVENTS.POP_STATE, checkUrlChange);
-
-        // YouTube sometimes uses yt-navigate events
-        document.addEventListener(DOM_EVENTS.YT_NAVIGATE_FINISH, () => {
-            checkUrlChange();
-        });
-    }
-
-    setupVideoObserver() {
-        // Wait for document to be ready before observing
-        if (document.body) {
-            this.startObserving();
-        } else {
-            document.addEventListener(DOM_EVENTS.DOM_CONTENT_LOADED, () => this.startObserving());
+        const action = request.action;
+        if (action === MESSAGE_ACTIONS.PING) {
+            sendResponse({ status: 'ready' });
+        } else if (action === MESSAGE_ACTIONS.GET_SPEED) {
+            sendResponse({ speed: this.effectiveSpeed() || NORMAL_SPEED });
+        } else if (action === MESSAGE_ACTIONS.GET_VIDEO_ID) {
+            sendResponse({ videoId: this.getVideoId() });
+        } else if (action === MESSAGE_ACTIONS.GET_VIDEO_INFO) {
+            this.extractVideoInfo().then(sendResponse);
+            return true; // async response
+        } else if (action === MESSAGE_ACTIONS.GET_CHANNEL_INFO) {
+            this.extractVideoInfo().then((info) => sendResponse({ channel: info.channel }));
+            return true;
+        } else if (action === MESSAGE_ACTIONS.GET_GENRE_INFO) {
+            this.extractVideoInfo().then((info) => sendResponse({ genres: info.genres }));
+            return true;
+        } else if (action === MESSAGE_ACTIONS.REAPPLY_SPEED) {
+            // A rule was just changed in the popup: it wins over a manual speed
+            this.userSpeed = null;
+            this.refresh();
+            sendResponse({ success: true });
         }
     }
 
-    startObserving() {
-        // Use MutationObserver to detect when video element is added to DOM
-        const observer = new MutationObserver(() => {
-            const video = document.querySelector(SELECTORS.VIDEO);
-            if (video && video !== this.videoElement) {
-                this.videoElement = video;
-                this.lastAppliedSpeed = null;
-                this.applySpeed();
-            }
-        });
-
-        observer.observe(document.body, MUTATION_OBSERVER_CONFIG);
+    /**
+     * The extension was reloaded or updated: this copy of the script is
+     * orphaned and must stop touching the page.
+     */
+    isContextValid() {
+        try {
+            return !!(this.runtime && this.runtime.id);
+        } catch (e) {
+            return false;
+        }
     }
 
-    async applySpeed() {
-        const video = this.videoElement;
-        if (!video) return;
+    effectiveSpeed() {
+        return this.userSpeed !== null ? this.userSpeed : this.targetSpeed;
+    }
 
-        try {
-            const videoId = this.getVideoId();
+    /**
+     * Work out the speed for the current page and apply it.
+     */
+    async refresh() {
+        if (!this.isContextValid()) return;
+        const token = ++this.refreshToken;
 
-            // Check if video is disabled
-            if (videoId) {
-                const isDisabled = await this.isVideoDisabled(videoId);
-                if (isDisabled) {
-                    return;
+        const videoId = this.getVideoId();
+        if (videoId !== this.currentVideoId) {
+            // New video: forget any manual speed from the last one
+            // Keep the previous target until the new one is known, so the
+            // player's reset during the lookup doesn't drop to 1x
+            this.currentVideoId = videoId;
+            this.userSpeed = null;
+            this.openLoadWindow();
+        }
+
+        if (!videoId) {
+            // Home, search, channel pages: only hover previews play here
+            this.targetSpeed = await this.getDefaultSpeed();
+        } else {
+            const settings = await this.getSettings();
+            if (token !== this.refreshToken) return;
+            if (settings[STORAGE_KEYS.DISABLED_VIDEO_IDS][videoId]) {
+                this.targetSpeed = NORMAL_SPEED;
+            } else {
+                const info = await this.extractVideoInfo();
+                this.targetSpeed = this.determineSpeed(info, settings);
+            }
+        }
+
+        // A newer navigation started while we were waiting
+        if (token !== this.refreshToken) return;
+        this.applyToAllVideos();
+    }
+
+    applyToAllVideos() {
+        for (const video of document.querySelectorAll(SELECTORS.VIDEO)) {
+            this.applyToVideo(video);
+        }
+    }
+
+    applyToVideo(video) {
+        const speed = this.effectiveSpeed();
+        if (!speed || !video) return;
+        // The browser silently resets playbackRate to defaultPlaybackRate
+        // whenever the player loads new media (next video, ad, Shorts swipe),
+        // so set both and that reset lands on our speed.
+        if (Math.abs(video.defaultPlaybackRate - speed) > SPEED_EPSILON) {
+            video.defaultPlaybackRate = speed;
+        }
+        if (Math.abs(video.playbackRate - speed) > SPEED_EPSILON) {
+            video.playbackRate = speed;
+        }
+    }
+
+    onMutations(mutations) {
+        if (!this.isContextValid()) return;
+        for (const mutation of mutations) {
+            for (const node of mutation.addedNodes) {
+                if (node.nodeType !== Node.ELEMENT_NODE) continue;
+                if (node.nodeName === 'VIDEO') {
+                    this.applyToVideo(node);
+                } else {
+                    for (const video of node.getElementsByTagName('video')) {
+                        this.applyToVideo(video);
+                    }
                 }
             }
-
-            const videoInfo = await this.extractVideoInfo();
-            const speed = await this.getApplicableSpeed(videoInfo);
-
-            if (speed && speed !== this.lastAppliedSpeed) {
-                video.playbackRate = speed;
-                this.lastAppliedSpeed = speed;
-            }
-        } catch (error) {
-            console.error('YouTube Go Brrr: Error applying speed', error);
-            // Continue monitoring - don't stop on error
         }
     }
 
-    async applySpeedWithDisabledState(isDisabled) {
-        const video = this.videoElement;
-        if (!video) return;
+    openLoadWindow() {
+        this.loadWindowUntil = Date.now() + MEDIA_LOAD_WINDOW;
+    }
 
-        try {
-            if (isDisabled) {
-                video.playbackRate = NORMAL_SPEED;
-                this.lastAppliedSpeed = NORMAL_SPEED;
+    onMediaEvent(event) {
+        if (!(event.target instanceof HTMLMediaElement)) return;
+        if (!this.isContextValid()) return;
+
+        if (event.type === 'loadstart' || event.type === 'emptied') {
+            // New media (next video, ad, ad -> content): the browser resets
+            // playbackRate to 1 and YouTube then sets its own rate.
+            this.openLoadWindow();
+            if (this.getVideoId() !== this.currentVideoId) {
+                // Navigation we didn't hear about (e.g. autoplay): re-resolve
+                this.refresh();
                 return;
             }
+        }
+        this.applyToVideo(event.target);
+    }
 
-            const videoInfo = await this.extractVideoInfo();
-            const speed = await this.getApplicableSpeed(videoInfo);
+    onRateChange(event) {
+        const video = event.target;
+        if (!(video instanceof HTMLMediaElement)) return;
+        if (!this.isContextValid()) return;
 
-            if (speed && speed !== this.lastAppliedSpeed) {
-                video.playbackRate = speed;
-                this.lastAppliedSpeed = speed;
-            }
-        } catch (error) {
-            console.error('YouTube Go Brrr: Error applying speed with disabled state', error);
+        const speed = this.effectiveSpeed();
+        if (!speed || Math.abs(video.playbackRate - speed) <= SPEED_EPSILON) return;
+
+        const loading = Date.now() < this.loadWindowUntil || video.readyState === 0;
+        if (loading || this.targetSpeed === null) {
+            // The player resetting the rate for new media: put ours back
+            this.applyToVideo(video);
+        } else {
+            // Changed through YouTube's own controls: respect it for this video
+            this.userSpeed = video.playbackRate;
         }
     }
 
-    async extractVideoInfo() {
-        const channel = await this.resolveChannelName();
-        const genres = this.extractGenres();
-        const videoId = this.getVideoId();
-
-        console.log('YouTube Go Brrr content: extractVideoInfo - channel:', channel);
-        console.log('YouTube Go Brrr content: extractVideoInfo - genres:', genres);
-        console.log('YouTube Go Brrr content: extractVideoInfo - videoId:', videoId);
-
-        const result = {
-            videoId,
-            channel,
-            genres,
-        };
-
-        console.log('YouTube Go Brrr content: extractVideoInfo - returning:', result);
-        return result;
-    }
-
-    getChannelName() {
-        console.log('YouTube Go Brrr content: getChannelName() called');
-        console.log('YouTube Go Brrr content: URL:', window.location.href);
-
-        // Primary: channel link in the watch page header
-        const channelElement = document.querySelector(SELECTORS.CHANNEL_PRIMARY);
-        if (channelElement && channelElement.textContent) {
-            const channel = channelElement.textContent.trim();
-            console.log(
-                'YouTube Go Brrr content: Found channel in primary selector:',
-                channel,
-                'from element:',
-                channelElement
-            );
-            return channel;
-        }
-
-        // Alternate DOM locations (owner renderer, shorts overlay/header)
-        for (const selector of SELECTORS.CHANNEL_ALTERNATES) {
-            const el = document.querySelector(selector);
-            if (el && el.textContent) {
-                const name = el.textContent.trim();
-                console.log(
-                    'YouTube Go Brrr content: Found channel via',
-                    selector,
-                    ':',
-                    name,
-                    'from element:',
-                    el
-                );
-                return name;
-            }
-        }
-
-        // Player response author
-        const playerResponse = window.ytInitialPlayerResponse;
-        if (playerResponse && playerResponse.videoDetails && playerResponse.videoDetails.author) {
-            const author = playerResponse.videoDetails.author.trim();
-            console.log(
-                'YouTube Go Brrr content: Found channel in ytInitialPlayerResponse:',
-                author
-            );
-            return author;
-        }
-
-        // ytplayer config player_response
-        const ytPlayerConfig =
-            window.ytplayer && window.ytplayer.config && window.ytplayer.config.args;
-        if (ytPlayerConfig && ytPlayerConfig.player_response) {
-            try {
-                const parsed =
-                    typeof ytPlayerConfig.player_response === 'string'
-                        ? JSON.parse(ytPlayerConfig.player_response)
-                        : ytPlayerConfig.player_response;
-                const author = parsed && parsed.videoDetails && parsed.videoDetails.author;
-                if (author) {
-                    return author.trim();
-                }
-            } catch (e) {
-                // Ignore
-            }
-        }
-
-        // ytInitialData owner extraction
-        const initialDataOwner = this.extractOwnerFromInitialData(window.ytInitialData);
-        if (initialDataOwner) {
-            return initialDataOwner;
-        }
-
-        // Structured data author name
-        const jsonLd = document.querySelector(SELECTORS.JSON_LD);
-        if (jsonLd) {
-            try {
-                const data = JSON.parse(jsonLd.textContent);
-                if (data.author && data.author.name) {
-                    return data.author.name.trim();
-                }
-                if (Array.isArray(data.author) && data.author.length && data.author[0].name) {
-                    return data.author[0].name.trim();
-                }
-            } catch (e) {
-                // Ignore
-            }
-        }
-
-        // Meta tag with channel id or author
-        const channelIdMeta = document.querySelector(SELECTORS.CHANNEL_ID_META);
-        if (channelIdMeta && channelIdMeta.content) {
-            return channelIdMeta.content.trim();
-        }
-        const authorMeta = document.querySelector(SELECTORS.AUTHOR_META);
-        if (authorMeta && authorMeta.content) {
-            return authorMeta.content.trim();
-        }
-
-        // URL-based handle or channel id
-        return this.extractChannelFromUrl();
-    }
-
-    async resolveChannelName(
+    async extractVideoInfo(
         maxAttempts = MAX_CHANNEL_RESOLVE_ATTEMPTS,
         delayMs = CHANNEL_RESOLVE_DELAY
     ) {
+        const videoId = this.getVideoId();
+        let channel = null;
+        let genres = [];
+
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-            const channel = this.getChannelName();
-            if (channel) {
-                return channel;
+            if (videoId !== this.getVideoId()) break; // navigated away
+            const microformat = this.getMicroformat(videoId);
+            channel = (microformat && microformat.channel) || this.getChannelFromDom(videoId);
+            genres = microformat && microformat.genre ? [microformat.genre] : [];
+            if (!genres.length) {
+                const metaGenre = this.getGenreFromMeta(videoId);
+                if (metaGenre) genres = [metaGenre];
             }
+            // Shorts have no genre metadata, so a channel is all we'll get
+            if (channel && (genres.length || this.isShorts())) break;
+            if (!videoId) break;
             if (attempt < maxAttempts) {
                 await new Promise((r) => setTimeout(r, delayMs));
             }
         }
-        return null;
+
+        if (!channel) channel = this.extractChannelFromUrl();
+        return { videoId, channel, genres };
+    }
+
+    /**
+     * The player's JSON-LD block. Unlike the copy in <head> and the inline
+     * ytInitialPlayerResponse, YouTube rewrites it on every in-app navigation,
+     * and it names the video it describes, so stale data can be detected.
+     */
+    getMicroformat(videoId) {
+        if (!videoId) return null;
+        const script = document.querySelector(SELECTORS.MICROFORMAT_JSON_LD);
+        if (!script) return null;
+        try {
+            const data = JSON.parse(script.textContent);
+            const ids = [data['@id'], data.embedUrl, data.url].filter(Boolean).join(' ');
+            if (!ids.includes(videoId)) return null;
+            const author = data.author;
+            const channel = typeof author === 'string' ? author : author && author.name;
+            const genre = Array.isArray(data.genre) ? data.genre[0] : data.genre;
+            return {
+                channel: channel ? decodeText(channel).trim() : null,
+                genre: genre ? decodeText(genre).trim() : null,
+            };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /**
+     * Server-rendered genre meta tag. Never updated after the first page
+     * load, so only trust it when it names the current video.
+     */
+    getGenreFromMeta(videoId) {
+        if (!videoId) return null;
+        const idMeta = document.querySelector(SELECTORS.VIDEO_ID_META);
+        if (!idMeta || idMeta.content !== videoId) return null;
+        const genreMeta = document.querySelector(SELECTORS.GENRE_META);
+        return genreMeta && genreMeta.content ? decodeText(genreMeta.content).trim() : null;
+    }
+
+    getChannelFromDom(videoId) {
+        if (this.isShorts()) {
+            return firstText(SELECTORS.SHORTS_CHANNEL);
+        }
+        // Hidden pages (home, search, an earlier Short) stay in the DOM, so
+        // only look inside the watch page, and only once it shows this video.
+        const watch = document.querySelector(SELECTORS.WATCH_PAGE);
+        if (!watch || (videoId && watch.getAttribute('video-id') !== videoId)) return null;
+        return firstText(SELECTORS.WATCH_CHANNEL, watch);
+    }
+
+    // Kept for the popup and older callers
+    getChannelName() {
+        return this.getChannelFromDom(this.getVideoId()) || this.extractChannelFromUrl();
+    }
+
+    async resolveChannelName() {
+        const info = await this.extractVideoInfo();
+        return info.channel;
+    }
+
+    extractGenres() {
+        const videoId = this.getVideoId();
+        const microformat = this.getMicroformat(videoId);
+        if (microformat && microformat.genre) return [microformat.genre];
+        const metaGenre = this.getGenreFromMeta(videoId);
+        return metaGenre ? [metaGenre] : [];
+    }
+
+    isShorts() {
+        return PATTERNS.SHORTS_VIDEO_ID.test(window.location.pathname);
     }
 
     extractChannelFromUrl() {
@@ -359,17 +330,14 @@ class YouTubeSpeedController {
     }
 
     getVideoId() {
-        // Extract video ID from URL
         // Handles both /watch?v=VIDEO_ID and /shorts/VIDEO_ID
         const url = window.location.href;
 
-        // Check for /watch?v=VIDEO_ID format
         const watchMatch = url.match(PATTERNS.VIDEO_ID);
         if (watchMatch && watchMatch[1]) {
             return watchMatch[1];
         }
 
-        // Check for /shorts/VIDEO_ID format
         const shortsMatch = url.match(PATTERNS.SHORTS_VIDEO_ID);
         if (shortsMatch && shortsMatch[1]) {
             return shortsMatch[1];
@@ -378,294 +346,107 @@ class YouTubeSpeedController {
         return null;
     }
 
-    extractOwnerFromInitialData(data) {
-        if (!data || typeof data !== 'object') return null;
-
-        const tryOwner = (obj) => {
-            if (!obj || typeof obj !== 'object') return null;
-            const vor = obj.videoOwnerRenderer;
-            if (
-                vor &&
-                vor.title &&
-                Array.isArray(vor.title.runs) &&
-                vor.title.runs[0] &&
-                vor.title.runs[0].text
-            ) {
-                return vor.title.runs[0].text.trim();
-            }
-            return null;
-        };
-
-        // Specific likely locations
-        const twoColumn = data.contents && data.contents.twoColumnWatchNextResults;
-        if (
-            twoColumn &&
-            twoColumn.results &&
-            twoColumn.results.results &&
-            Array.isArray(twoColumn.results.results.contents)
-        ) {
-            for (const c of twoColumn.results.results.contents) {
-                const owner =
-                    tryOwner(c) ||
-                    tryOwner(c.videoSecondaryInfoRenderer && c.videoSecondaryInfoRenderer.owner);
-                if (owner) return owner;
-            }
-        }
-
-        // Shorts rich grid or other nested areas: fallback to deep search
-        const stack = [data];
-        while (stack.length) {
-            const node = stack.pop();
-            const owner = tryOwner(node);
-            if (owner) return owner;
-            if (node && typeof node === 'object') {
-                for (const val of Object.values(node)) {
-                    if (val && typeof val === 'object') {
-                        stack.push(val);
-                    }
-                }
-            }
-        }
-        return null;
-    }
-
-    extractGenres() {
-        console.log('YouTube Go Brrr content: extractGenres() called');
-        // Try to get video categories/genres from multiple sources (robust)
-        const genres = [];
-
-        // Helper function to decode HTML entities and unicode escapes
-        const decodeText = (text) => {
-            // Decode HTML entities
-            const textarea = document.createElement('textarea');
-            textarea.innerHTML = text;
-            let decoded = textarea.value;
-
-            // Decode unicode escapes (e.g., \u0026 -> &)
+    getSettings() {
+        return new Promise((resolve) => {
+            const defaults = {};
+            defaults[STORAGE_KEYS.DEFAULT_SPEED] = DEFAULT_SPEED;
+            defaults[STORAGE_KEYS.GENRE_SPEEDS] = DEFAULT_GENRE_SPEEDS;
+            defaults[STORAGE_KEYS.CHANNEL_SPEEDS] = DEFAULT_CHANNEL_SPEEDS;
+            defaults[STORAGE_KEYS.VIDEO_SPEEDS] = DEFAULT_VIDEO_SPEEDS;
+            defaults[STORAGE_KEYS.DISABLED_VIDEO_IDS] = DEFAULT_DISABLED_VIDEO_IDS;
             try {
-                decoded = decoded.replace(PATTERNS.UNICODE_ESCAPE, (match) => {
-                    return String.fromCharCode(parseInt(match.replace(/\\u/g, ''), 16));
+                chrome.storage.sync.get(defaults, (settings) => {
+                    resolve(settings && !chrome.runtime.lastError ? settings : defaults);
                 });
             } catch (e) {
-                console.log('YouTube Go Brrr content: Error decoding unicode escapes:', e);
-            }
-
-            return decoded;
-        };
-
-        // 1) Structured data (JSON-LD)
-        const jsonLd = document.querySelector(SELECTORS.JSON_LD);
-        if (jsonLd) {
-            try {
-                const data = JSON.parse(jsonLd.textContent);
-                console.log('YouTube Go Brrr content: Found JSON-LD data:', data);
-                // keywords is a comma-separated string sometimes available
-                if (data.keywords && typeof data.keywords === 'string') {
-                    const keywords = data.keywords
-                        .split(',')
-                        .map((k) => decodeText(k.trim()).toLowerCase())
-                        .filter(Boolean);
-                    if (keywords.length) {
-                        console.log('YouTube Go Brrr content: Found keywords:', keywords);
-                        genres.push(...keywords);
-                    }
-                }
-                // Some JSON-LD variants may include a genre field (string or array)
-                if (data.genre) {
-                    const genreValues = Array.isArray(data.genre) ? data.genre : [data.genre];
-                    const cleaned = genreValues
-                        .map((g) =>
-                            typeof g === 'string' ? decodeText(g.trim()).toLowerCase() : ''
-                        )
-                        .filter(Boolean);
-                    if (cleaned.length) {
-                        console.log('YouTube Go Brrr content: Found JSON-LD genre:', cleaned);
-                        genres.push(...cleaned);
-                    }
-                }
-            } catch (e) {
-                console.log('YouTube Go Brrr content: Error parsing JSON-LD:', e);
-            }
-        }
-
-        // 2) Page metadata
-        const categoryMeta = document.querySelector(SELECTORS.GENRE_META);
-        if (categoryMeta && categoryMeta.content) {
-            const category = decodeText(categoryMeta.content).toLowerCase();
-            console.log('YouTube Go Brrr content: Found category meta:', category);
-            genres.push(category);
-        }
-
-        // 3) Fallback: parse category from ytInitialPlayerResponse microformat
-        //    microformat.playerMicroformatRenderer.category is typically "Music", "Entertainment", etc.
-        const categoryFromPlayer = this.extractCategoryFromPlayerResponse();
-        if (categoryFromPlayer) {
-            const lc = decodeText(categoryFromPlayer).toLowerCase();
-            console.log('YouTube Go Brrr content: Found category from player response:', lc);
-            genres.push(lc);
-        }
-
-        // Dedupe and return
-        const deduped = Array.from(new Set(genres));
-        console.log('YouTube Go Brrr content: Final extracted genres:', deduped);
-        return deduped;
-    }
-
-    extractCategoryFromPlayerResponse() {
-        try {
-            // Scan inline <script> tags for a JSON blob containing playerMicroformatRenderer.category
-            const scripts = document.querySelectorAll('script');
-
-            for (const s of scripts) {
-                const text = s.textContent || '';
-                if (!text) continue;
-                // Quick filter to avoid heavy regex on unrelated scripts
-                if (text.includes('playerMicroformatRenderer') && text.includes('category')) {
-                    const m = PATTERNS.CATEGORY.exec(text);
-                    if (m && m[1]) {
-                        return m[1];
-                    }
-                }
-            }
-        } catch (e) {
-            console.log(
-                'YouTube Go Brrr content: Error extracting category from player response:',
-                e
-            );
-        }
-        return null;
-    }
-
-    async getApplicableSpeed(videoInfo) {
-        return new Promise((resolve) => {
-            try {
-                // Check if chrome.storage is available before attempting to use it
-                if (!chrome?.storage?.sync) {
-                    console.warn(
-                        'YouTube Go Brrr: chrome.storage unavailable, using default speed'
-                    );
-                    resolve(DEFAULT_SPEED);
-                    return;
-                }
-                try {
-                    const defaultSettings = {};
-                    defaultSettings[STORAGE_KEYS.DEFAULT_SPEED] = DEFAULT_SPEED;
-                    defaultSettings[STORAGE_KEYS.GENRE_SPEEDS] = DEFAULT_GENRE_SPEEDS;
-                    defaultSettings[STORAGE_KEYS.CHANNEL_SPEEDS] = DEFAULT_CHANNEL_SPEEDS;
-                    defaultSettings[STORAGE_KEYS.VIDEO_SPEEDS] = DEFAULT_VIDEO_SPEEDS;
-
-                    chrome.storage.sync.get(defaultSettings, (settings) => {
-                        try {
-                            // Safely check if extension context is still valid
-                            // Avoid any chrome API access that might throw
-                            if (settings === undefined || !settings) {
-                                console.warn(
-                                    'YouTube Go Brrr: No settings returned, using default speed'
-                                );
-                                resolve(DEFAULT_SPEED);
-                                return;
-                            }
-                            const speed = this.determineSpeed(videoInfo, settings);
-                            resolve(speed);
-                        } catch (callbackError) {
-                            console.error(
-                                'YouTube Go Brrr: Error in storage callback:',
-                                callbackError
-                            );
-                            resolve(DEFAULT_SPEED);
-                        }
-                    });
-                } catch (storageError) {
-                    console.error(
-                        'YouTube Go Brrr: Error calling chrome.storage.sync.get (likely extension context invalidated)'
-                    );
-                    resolve(DEFAULT_SPEED);
-                }
-            } catch (error) {
-                console.warn('YouTube Go Brrr: Unexpected error in getApplicableSpeed', error);
-                resolve(DEFAULT_SPEED); // Return default speed on error
+                // Extension context invalidated
+                resolve(defaults);
             }
         });
     }
 
+    async getDefaultSpeed() {
+        const settings = await this.getSettings();
+        return settings[STORAGE_KEYS.DEFAULT_SPEED];
+    }
+
+    async getApplicableSpeed(videoInfo) {
+        const settings = await this.getSettings();
+        return this.determineSpeed(videoInfo, settings);
+    }
+
     determineSpeed(videoInfo, settings) {
-        const { channel, genres, videoId } = videoInfo;
+        const { channel, genres = [], videoId } = videoInfo;
+        const videoSpeeds = settings[STORAGE_KEYS.VIDEO_SPEEDS] || {};
+        const channelSpeeds = settings[STORAGE_KEYS.CHANNEL_SPEEDS] || {};
+        const genreSpeeds = settings[STORAGE_KEYS.GENRE_SPEEDS] || {};
 
-        // Check video-specific speeds first (highest priority)
-        if (videoId && settings.videoSpeeds && settings.videoSpeeds[videoId]) {
-            return settings.videoSpeeds[videoId];
+        // Video-specific speed (highest priority)
+        if (videoId && videoSpeeds[videoId]) {
+            return videoSpeeds[videoId];
         }
 
-        // Check channel speeds second (medium-high priority) - case insensitive exact match
-        if (channel) {
-            const channelKey = Object.keys(settings.channelSpeeds).find(
-                (key) => key.toLowerCase() === channel.toLowerCase()
-            );
-            if (channelKey) {
-                return settings.channelSpeeds[channelKey];
-            }
+        // Channel speed, case-insensitive
+        const channelSpeed = findCaseInsensitive(channelSpeeds, channel);
+        if (channelSpeed !== undefined) {
+            return channelSpeed;
         }
 
-        // Check genre speeds (medium priority) - check ALL genres and use lowest speed
+        // Genre speed: if several genres match, the slowest wins
         let lowestGenreSpeed = null;
         for (const genre of genres) {
-            const genreKey = Object.keys(settings.genreSpeeds).find(
-                (key) => key.toLowerCase() === genre.toLowerCase()
-            );
-            if (genreKey) {
-                const genreSpeed = settings.genreSpeeds[genreKey];
+            const genreSpeed = findCaseInsensitive(genreSpeeds, genre);
+            if (genreSpeed !== undefined) {
                 if (lowestGenreSpeed === null || genreSpeed < lowestGenreSpeed) {
                     lowestGenreSpeed = genreSpeed;
                 }
             }
         }
-
         if (lowestGenreSpeed !== null) {
             return lowestGenreSpeed;
         }
 
-        // Return default speed (lowest priority)
-        return settings.defaultSpeed;
+        return settings[STORAGE_KEYS.DEFAULT_SPEED];
     }
 
-    isVideoDisabled(videoId) {
-        return new Promise((resolve) => {
-            if (!videoId) {
-                resolve(false);
-                return;
-            }
-
-            try {
-                if (!chrome?.storage?.sync) {
-                    console.warn('YouTube Go Brrr: chrome.storage unavailable');
-                    resolve(false);
-                    return;
-                }
-
-                const defaultSettings = {};
-                defaultSettings[STORAGE_KEYS.DISABLED_VIDEO_IDS] = DEFAULT_DISABLED_VIDEO_IDS;
-
-                chrome.storage.sync.get(defaultSettings, (settings) => {
-                    if (chrome.runtime.lastError) {
-                        console.warn(
-                            'YouTube Go Brrr: Error checking disabled videos',
-                            chrome.runtime.lastError
-                        );
-                        resolve(false);
-                        return;
-                    }
-                    const isDisabled = !!settings[STORAGE_KEYS.DISABLED_VIDEO_IDS][videoId];
-                    resolve(isDisabled);
-                });
-            } catch (error) {
-                console.error('YouTube Go Brrr: Error in isVideoDisabled', error);
-                resolve(false);
-            }
-        });
+    async isVideoDisabled(videoId) {
+        if (!videoId) return false;
+        const settings = await this.getSettings();
+        return !!settings[STORAGE_KEYS.DISABLED_VIDEO_IDS][videoId];
     }
 }
 
-// Initialize the controller (no binding needed; constructor sets up listeners)
-console.log('YouTube Go Brrr content: Creating new YouTubeSpeedController');
-new YouTubeSpeedController();
-console.log('YouTube Go Brrr content: Controller created successfully');
+function findCaseInsensitive(map, name) {
+    if (!name || !map) return undefined;
+    const key = Object.keys(map).find((k) => k.toLowerCase() === name.toLowerCase());
+    return key === undefined ? undefined : map[key];
+}
+
+function firstText(selectors, root = document) {
+    for (const selector of selectors) {
+        for (const el of root.querySelectorAll(selector)) {
+            const text = el.textContent && el.textContent.trim();
+            if (text) return text;
+        }
+    }
+    return null;
+}
+
+// Decode HTML entities (&amp;) and stray unicode escapes (&)
+function decodeText(text) {
+    const textarea = document.createElement('textarea');
+    textarea.innerHTML = text;
+    return textarea.value.replace(PATTERNS.UNICODE_ESCAPE, (match) =>
+        String.fromCharCode(parseInt(match.slice(2), 16))
+    );
+}
+
+// The popup can inject this script into a tab that already has it (e.g. after
+// the extension is updated); only ever run one live controller per page.
+if (!window.__youtubeGoBrrr || !window.__youtubeGoBrrr.isContextValid()) {
+    window.__youtubeGoBrrr = new YouTubeSpeedController();
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = YouTubeSpeedController;
+}
