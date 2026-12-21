@@ -23,6 +23,10 @@ class YouTubeSpeedController {
         // This copy's own runtime: its id disappears once the extension is
         // reloaded or updated and this script is orphaned
         this.runtime = chrome.runtime;
+        // What the current speed was worked out from, for the player bar UI
+        this.info = { videoId: null, channel: null, genres: [] };
+        this.source = null;
+        this.listeners = [];
         this.init();
     }
 
@@ -81,8 +85,7 @@ class YouTubeSpeedController {
             return true;
         } else if (action === MESSAGE_ACTIONS.REAPPLY_SPEED) {
             // A rule was just changed in the popup: it wins over a manual speed
-            this.userSpeed = null;
-            this.refresh();
+            this.reapply();
             sendResponse({ success: true });
         }
     }
@@ -97,6 +100,40 @@ class YouTubeSpeedController {
         } catch (e) {
             return false;
         }
+    }
+
+    /**
+     * Call fn whenever the speed or what it was worked out from changes.
+     */
+    subscribe(fn) {
+        this.listeners.push(fn);
+    }
+
+    notify() {
+        for (const fn of this.listeners) {
+            try {
+                fn(this);
+            } catch (e) {
+                console.error('YouTube Go Brrr: listener failed', e);
+            }
+        }
+    }
+
+    /**
+     * A rule was just changed: it wins over a manual speed.
+     */
+    reapply() {
+        this.userSpeed = null;
+        return this.refresh();
+    }
+
+    /**
+     * Set the speed for this video only, like YouTube's own speed menu.
+     */
+    setManualSpeed(speed) {
+        this.userSpeed = speed;
+        this.applyToAllVideos();
+        this.notify();
     }
 
     effectiveSpeed() {
@@ -120,23 +157,29 @@ class YouTubeSpeedController {
             this.openLoadWindow();
         }
 
+        let resolved;
+        let info = { videoId, channel: null, genres: [] };
         if (!videoId) {
             // Home, search, channel pages: only hover previews play here
-            this.targetSpeed = await this.getDefaultSpeed();
+            resolved = { speed: await this.getDefaultSpeed(), source: 'default' };
         } else {
             const settings = await this.getSettings();
             if (token !== this.refreshToken) return;
             if (settings[STORAGE_KEYS.DISABLED_VIDEO_IDS][videoId]) {
-                this.targetSpeed = NORMAL_SPEED;
+                resolved = { speed: NORMAL_SPEED, source: 'disabled' };
             } else {
-                const info = await this.extractVideoInfo();
-                this.targetSpeed = this.determineSpeed(info, settings);
+                info = await this.extractVideoInfo();
+                resolved = this.resolveSpeed(info, settings);
             }
         }
 
         // A newer navigation started while we were waiting
         if (token !== this.refreshToken) return;
+        this.targetSpeed = resolved.speed;
+        this.source = resolved.source;
+        this.info = info;
         this.applyToAllVideos();
+        this.notify();
     }
 
     applyToAllVideos() {
@@ -211,6 +254,7 @@ class YouTubeSpeedController {
         } else {
             // Changed through YouTube's own controls: respect it for this video
             this.userSpeed = video.playbackRate;
+            this.notify();
         }
     }
 
@@ -376,6 +420,13 @@ class YouTubeSpeedController {
     }
 
     determineSpeed(videoInfo, settings) {
+        return this.resolveSpeed(videoInfo, settings).speed;
+    }
+
+    /**
+     * The speed for a video and which kind of rule it came from.
+     */
+    resolveSpeed(videoInfo, settings) {
         const { channel, genres = [], videoId } = videoInfo;
         const videoSpeeds = settings[STORAGE_KEYS.VIDEO_SPEEDS] || {};
         const channelSpeeds = settings[STORAGE_KEYS.CHANNEL_SPEEDS] || {};
@@ -383,13 +434,13 @@ class YouTubeSpeedController {
 
         // Video-specific speed (highest priority)
         if (videoId && videoSpeeds[videoId]) {
-            return videoSpeeds[videoId];
+            return { speed: videoSpeeds[videoId], source: 'video' };
         }
 
         // Channel speed, case-insensitive
         const channelSpeed = findCaseInsensitive(channelSpeeds, channel);
         if (channelSpeed !== undefined) {
-            return channelSpeed;
+            return { speed: channelSpeed, source: 'channel' };
         }
 
         // Genre speed: if several genres match, the slowest wins
@@ -403,10 +454,10 @@ class YouTubeSpeedController {
             }
         }
         if (lowestGenreSpeed !== null) {
-            return lowestGenreSpeed;
+            return { speed: lowestGenreSpeed, source: 'genre' };
         }
 
-        return settings[STORAGE_KEYS.DEFAULT_SPEED];
+        return { speed: settings[STORAGE_KEYS.DEFAULT_SPEED], source: 'default' };
     }
 
     async isVideoDisabled(videoId) {
