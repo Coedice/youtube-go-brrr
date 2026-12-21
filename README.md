@@ -39,9 +39,19 @@ Load the extension in Chrome:
 
 ## Usage
 
-### Opening the Extension
+### In the player
 
-Click the YouTube Go Brrr icon in your Chrome toolbar to open the settings popup.
+The current speed shows as a button in YouTube's player bar, next to the settings gear. Click it to:
+
+- nudge the speed for the video you're watching (this video only, nothing saved)
+- turn rules for this video, its channel and its genre on or off, and set their speeds
+- change the default speed
+
+The rule that set the current speed is marked "in use". Press Escape or click elsewhere to close it.
+
+### Toolbar popup
+
+The same rules are also available from the YouTube Go Brrr icon in your Chrome toolbar. Use it on Shorts, which have no player bar.
 
 ### Speed Management
 

@@ -36,6 +36,7 @@
     "MEDIA_LOAD_WINDOW": "readonly",
     "MEDIA_LOAD_EVENTS": "readonly",
     "SPEED_EPSILON": "readonly",
+    "PANEL_EDGE_GAP": "readonly",
     "VIDEO_ID_DISPLAY_LENGTH": "readonly",
     "STORAGE_KEYS": "readonly",
     "STORAGE_AREA": "readonly",

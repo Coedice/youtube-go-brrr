@@ -33,6 +33,9 @@ const MEDIA_LOAD_EVENTS = ['emptied', 'loadstart', 'loadedmetadata', 'canplay', 
 // Playback rates closer than this count as equal
 const SPEED_EPSILON = 0.001;
 
+// Gap between the player bar speed panel and the player's edges (px)
+const PANEL_EDGE_GAP = 12;
+
 // Video ID Display
 const VIDEO_ID_DISPLAY_LENGTH = 6;
 
@@ -84,6 +87,10 @@ const SELECTORS = {
     GENRE_META: '#watch7-content meta[itemprop="genre"]',
     // The watch page; its video-id attribute says which video it shows
     WATCH_PAGE: 'ytd-watch-flexy',
+    // The main player and its control bar, where the speed button goes
+    PLAYER: '#movie_player',
+    PLAYER_SETTINGS_BUTTON: '.ytp-settings-button',
+    PLAYER_CHROME_BOTTOM: '.ytp-chrome-bottom',
     WATCH_CHANNEL: [
         'ytd-watch-metadata #owner ytd-channel-name a',
         'ytd-video-owner-renderer ytd-channel-name a',
@@ -119,6 +126,7 @@ const EXPORTED_CONSTANTS = {
     MEDIA_LOAD_WINDOW,
     MEDIA_LOAD_EVENTS,
     SPEED_EPSILON,
+    PANEL_EDGE_GAP,
     VIDEO_ID_DISPLAY_LENGTH,
     STORAGE_KEYS,
     STORAGE_AREA,
