@@ -2,7 +2,7 @@
  * Player bar UI - a speed button in YouTube's own control bar, next to the
  * settings gear, that opens a panel styled like YouTube's settings menu.
  * From there the speed for this video, channel, genre and the default can be
- * changed without opening the extension's toolbar popup.
+ * changed.
  *
  * Needs content.js to have created window.__youtubeGoBrrr first.
  */
@@ -279,7 +279,9 @@ class PlayerSpeedUI {
             const title = el('span', 'brrr-title', this.ruleDisplayName(row.kind));
             title.title = this.ruleDisplayName(row.kind);
             text.append(title);
-            const value = on ? ruleSpeed : speed;
+            // A rule that's off shows the default, not the current speed, so
+            // it doesn't move when another rule changes
+            const value = on ? ruleSpeed : settings[STORAGE_KEYS.DEFAULT_SPEED];
             const stepper = this.stepper(
                 value,
                 (v) => this.saveRule(row.kind, row.key, name, v),
