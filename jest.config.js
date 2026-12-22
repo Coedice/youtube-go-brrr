@@ -2,9 +2,7 @@ module.exports = {
   testEnvironment: 'jsdom',
   collectCoverageFrom: [
     'src/**/*.js',
-    '!src/**/*.test.js',
-    '!src/popup.html',
-    '!src/popup.css'
+    '!src/**/*.test.js'
   ],
   coverageThreshold: {
     global: {

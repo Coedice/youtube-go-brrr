@@ -84,7 +84,7 @@ class YouTubeSpeedController {
             this.extractVideoInfo().then((info) => sendResponse({ genres: info.genres }));
             return true;
         } else if (action === MESSAGE_ACTIONS.REAPPLY_SPEED) {
-            // A rule was just changed in the popup: it wins over a manual speed
+            // A rule was just changed: it wins over a manual speed
             this.reapply();
             sendResponse({ success: true });
         }
@@ -335,7 +335,7 @@ class YouTubeSpeedController {
         return firstText(SELECTORS.WATCH_CHANNEL, watch);
     }
 
-    // Kept for the popup and older callers
+    // Kept for older callers
     getChannelName() {
         return this.getChannelFromDom(this.getVideoId()) || this.extractChannelFromUrl();
     }
@@ -492,7 +492,7 @@ function decodeText(text) {
     );
 }
 
-// The popup can inject this script into a tab that already has it (e.g. after
+// This script can end up injected into a tab that already has it (e.g. after
 // the extension is updated); only ever run one live controller per page.
 if (!window.__youtubeGoBrrr || !window.__youtubeGoBrrr.isContextValid()) {
     window.__youtubeGoBrrr = new YouTubeSpeedController();
