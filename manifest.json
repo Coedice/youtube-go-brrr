@@ -3,14 +3,10 @@
     "name": "YouTube Go Brrr",
     "version": "1.0.0",
     "description": "Speed up YouTube videos with customizable speeds by default, genre, and channel",
-    "permissions": ["storage", "activeTab", "scripting", "tabs"],
+    "permissions": ["storage"],
     "host_permissions": ["*://youtube.com/*", "*://www.youtube.com/*"],
     "background": {
         "service_worker": "src/background.js"
-    },
-    "action": {
-        "default_popup": "src/popup.html",
-        "default_title": "YouTube Go Brrr"
     },
     "content_scripts": [
         {

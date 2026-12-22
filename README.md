@@ -47,11 +47,7 @@ The current speed shows as a button in YouTube's player bar, next to the setting
 - turn rules for this video, its channel and its genre on or off, and set their speeds
 - change the default speed
 
-The rule that set the current speed is marked "in use". Press Escape or click elsewhere to close it.
-
-### Toolbar popup
-
-The same rules are also available from the YouTube Go Brrr icon in your Chrome toolbar. Use it on Shorts, which have no player bar.
+The rule that set the current speed is marked "in use". A rule that's off shows the default speed until you adjust it. Press Escape or click elsewhere to close it.
 
 ### Speed Management
 

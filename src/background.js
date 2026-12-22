@@ -26,7 +26,7 @@ chrome.runtime.onInstalled.addListener((details) => {
     }
 });
 
-// Handle messages from content scripts and popup
+// Handle messages from content scripts
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === MESSAGE_ACTIONS.GET_SETTINGS) {
         chrome.storage.sync.get(null, (settings) => {

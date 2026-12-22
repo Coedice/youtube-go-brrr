@@ -154,6 +154,27 @@ describe('PlayerSpeedUI', () => {
         expect(video().playbackRate).toBe(1);
     });
 
+    it('rules that are off show the default and stay put when another rule changes', async () => {
+        load();
+        await settle();
+        button().click();
+        await settle();
+        const value = (kind) => row(kind).querySelector('.brrr-input').value;
+        expect(value('video')).toBe('2.3×');
+        expect(value('channel')).toBe('2.3×');
+
+        row('channel').querySelector('.brrr-switch').click();
+        await settle();
+        expect(storage.channelSpeeds).toEqual({ 'Rick Astley': 2.3 });
+        row('channel').querySelectorAll('.brrr-step')[0].click();
+        await settle();
+        row('channel').querySelectorAll('.brrr-step')[0].click();
+        await settle();
+        expect(value('channel')).toBe('2.1×');
+        expect(video().playbackRate).toBe(2.1);
+        expect(value('video')).toBe('2.3×');
+    });
+
     it('edits an existing rule under its stored spelling', async () => {
         storage.channelSpeeds = { 'rick astley': 1.2 };
         load();
@@ -184,11 +205,12 @@ describe('PlayerSpeedUI', () => {
         await settle();
         row('video').querySelector('.brrr-switch').click();
         await settle();
-        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 1 });
+        // Starts at the default until adjusted
+        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 2.3 });
         row('video').querySelectorAll('.brrr-step')[1].click();
         await settle();
-        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 1.1 });
-        expect(video().playbackRate).toBe(1.1);
+        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 2.4 });
+        expect(video().playbackRate).toBe(2.4);
     });
 
     it('changes the default speed', async () => {
