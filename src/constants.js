@@ -109,7 +109,36 @@ const DOM_EVENTS = {
     YT_NAVIGATE_FINISH: 'yt-navigate-finish',
 };
 
+/**
+ * Read settings, filling in defaults only for keys that were never saved.
+ *
+ * Don't pass the defaults to chrome.storage.sync.get: Chrome deep-merges
+ * object defaults into what's stored, so the default genre rules (Music,
+ * Comedy) would come back every time and could never be turned off.
+ */
+function readSettings(callback) {
+    const defaults = {
+        [STORAGE_KEYS.DEFAULT_SPEED]: DEFAULT_SPEED,
+        [STORAGE_KEYS.GENRE_SPEEDS]: DEFAULT_GENRE_SPEEDS,
+        [STORAGE_KEYS.CHANNEL_SPEEDS]: DEFAULT_CHANNEL_SPEEDS,
+        [STORAGE_KEYS.VIDEO_SPEEDS]: DEFAULT_VIDEO_SPEEDS,
+        [STORAGE_KEYS.DISABLED_VIDEO_IDS]: DEFAULT_DISABLED_VIDEO_IDS,
+    };
+    const fill = (stored) => {
+        const out = {};
+        for (const [key, value] of Object.entries(defaults)) {
+            const have = stored && stored[key] !== undefined && stored[key] !== null;
+            out[key] = have ? stored[key] : typeof value === 'object' ? { ...value } : value;
+        }
+        return out;
+    };
+    chrome.storage.sync.get(Object.keys(defaults), (stored) => {
+        callback(chrome.runtime.lastError ? fill({}) : fill(stored), fill({}));
+    });
+}
+
 const EXPORTED_CONSTANTS = {
+    readSettings,
     DEFAULT_SPEED,
     DEFAULT_GENRE_SPEEDS,
     DEFAULT_CHANNEL_SPEEDS,

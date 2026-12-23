@@ -47,7 +47,7 @@ The current speed shows as a button in YouTube's player bar, next to the setting
 - turn rules for this video, its channel and its genre on or off, and set their speeds
 - change the default speed
 
-The rule that set the current speed is marked "in use". A rule that's off shows the default speed until you adjust it. Press Escape or click elsewhere to close it.
+The rule that set the current speed is marked "in use". A rule that's off shows 1× until you adjust it, and switching it on sets it to 1×. Press Escape or click elsewhere to close it.
 
 ### Speed Management
 
