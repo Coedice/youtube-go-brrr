@@ -3,16 +3,7 @@
  */
 class StorageManager {
     static async getSettings() {
-        return new Promise((resolve) => {
-            const defaultSettings = {};
-            defaultSettings[STORAGE_KEYS.DEFAULT_SPEED] = DEFAULT_SPEED;
-            defaultSettings[STORAGE_KEYS.GENRE_SPEEDS] = DEFAULT_GENRE_SPEEDS;
-            defaultSettings[STORAGE_KEYS.CHANNEL_SPEEDS] = DEFAULT_CHANNEL_SPEEDS;
-            defaultSettings[STORAGE_KEYS.VIDEO_SPEEDS] = DEFAULT_VIDEO_SPEEDS;
-            defaultSettings[STORAGE_KEYS.DISABLED_VIDEO_IDS] = DEFAULT_DISABLED_VIDEO_IDS;
-
-            chrome.storage.sync.get(defaultSettings, resolve);
-        });
+        return new Promise((resolve) => readSettings(resolve));
     }
 
     static async saveSettings(settings) {

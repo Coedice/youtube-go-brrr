@@ -154,25 +154,48 @@ describe('PlayerSpeedUI', () => {
         expect(video().playbackRate).toBe(1);
     });
 
-    it('rules that are off show the default and stay put when another rule changes', async () => {
+    it('rules that are off show 1× and stay put when another rule changes', async () => {
         load();
         await settle();
         button().click();
         await settle();
         const value = (kind) => row(kind).querySelector('.brrr-input').value;
-        expect(value('video')).toBe('2.3×');
-        expect(value('channel')).toBe('2.3×');
+        expect(value('video')).toBe('1×');
+        expect(value('channel')).toBe('1×');
 
         row('channel').querySelector('.brrr-switch').click();
         await settle();
-        expect(storage.channelSpeeds).toEqual({ 'Rick Astley': 2.3 });
-        row('channel').querySelectorAll('.brrr-step')[0].click();
+        expect(storage.channelSpeeds).toEqual({ 'Rick Astley': 1 });
+        row('channel').querySelectorAll('.brrr-step')[1].click();
         await settle();
-        row('channel').querySelectorAll('.brrr-step')[0].click();
+        row('channel').querySelectorAll('.brrr-step')[1].click();
         await settle();
-        expect(value('channel')).toBe('2.1×');
-        expect(video().playbackRate).toBe(2.1);
-        expect(value('video')).toBe('2.3×');
+        expect(value('channel')).toBe('1.2×');
+        expect(video().playbackRate).toBe(1.2);
+        expect(value('video')).toBe('1×');
+    });
+
+    it('switching on a rule while on the default drops straight to 1×', async () => {
+        storage.genreSpeeds = {};
+        load();
+        await settle();
+        expect(video().playbackRate).toBe(2.3);
+        button().click();
+        await settle();
+        expect(row('default').classList.contains('brrr-active')).toBe(true);
+        for (const kind of ['video', 'channel', 'genre']) {
+            expect(row(kind).querySelector('.brrr-input').value).toBe('1×');
+        }
+
+        row('genre').querySelector('.brrr-switch').click();
+        await settle();
+        expect(storage.genreSpeeds).toEqual({ Music: 1 });
+        expect(video().playbackRate).toBe(1);
+        expect(button().textContent).toBe('1×');
+        expect(row('genre').classList.contains('brrr-active')).toBe(true);
+        expect(row('genre').querySelector('.brrr-switch').getAttribute('aria-checked')).toBe(
+            'true'
+        );
     });
 
     it('edits an existing rule under its stored spelling', async () => {
@@ -205,12 +228,13 @@ describe('PlayerSpeedUI', () => {
         await settle();
         row('video').querySelector('.brrr-switch').click();
         await settle();
-        // Starts at the default until adjusted
-        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 2.3 });
+        // Starts at 1× until adjusted
+        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 1 });
+        expect(video().playbackRate).toBe(1);
         row('video').querySelectorAll('.brrr-step')[1].click();
         await settle();
-        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 2.4 });
-        expect(video().playbackRate).toBe(2.4);
+        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 1.1 });
+        expect(video().playbackRate).toBe(1.1);
     });
 
     it('changes the default speed', async () => {

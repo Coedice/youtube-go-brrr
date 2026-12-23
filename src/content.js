@@ -392,19 +392,17 @@ class YouTubeSpeedController {
 
     getSettings() {
         return new Promise((resolve) => {
-            const defaults = {};
-            defaults[STORAGE_KEYS.DEFAULT_SPEED] = DEFAULT_SPEED;
-            defaults[STORAGE_KEYS.GENRE_SPEEDS] = DEFAULT_GENRE_SPEEDS;
-            defaults[STORAGE_KEYS.CHANNEL_SPEEDS] = DEFAULT_CHANNEL_SPEEDS;
-            defaults[STORAGE_KEYS.VIDEO_SPEEDS] = DEFAULT_VIDEO_SPEEDS;
-            defaults[STORAGE_KEYS.DISABLED_VIDEO_IDS] = DEFAULT_DISABLED_VIDEO_IDS;
             try {
-                chrome.storage.sync.get(defaults, (settings) => {
-                    resolve(settings && !chrome.runtime.lastError ? settings : defaults);
-                });
+                readSettings(resolve);
             } catch (e) {
-                // Extension context invalidated
-                resolve(defaults);
+                // Extension context invalidated: carry on with the defaults
+                resolve({
+                    [STORAGE_KEYS.DEFAULT_SPEED]: DEFAULT_SPEED,
+                    [STORAGE_KEYS.GENRE_SPEEDS]: { ...DEFAULT_GENRE_SPEEDS },
+                    [STORAGE_KEYS.CHANNEL_SPEEDS]: { ...DEFAULT_CHANNEL_SPEEDS },
+                    [STORAGE_KEYS.VIDEO_SPEEDS]: { ...DEFAULT_VIDEO_SPEEDS },
+                    [STORAGE_KEYS.DISABLED_VIDEO_IDS]: { ...DEFAULT_DISABLED_VIDEO_IDS },
+                });
             }
         });
     }

@@ -22,6 +22,7 @@
     "importScripts": "readonly",
     "DEFAULT_SPEED": "readonly",
     "DEFAULT_GENRE_SPEEDS": "readonly",
+    "readSettings": "readonly",
     "DEFAULT_CHANNEL_SPEEDS": "readonly",
     "DEFAULT_VIDEO_SPEEDS": "readonly",
     "DEFAULT_DISABLED_VIDEO_IDS": "readonly",

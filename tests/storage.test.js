@@ -28,6 +28,41 @@ describe('StorageManager', () => {
     });
 
     describe('getSettings', () => {
+        it('keeps a removed default genre removed, despite Chrome merging object defaults', async () => {
+            // Real chrome.storage.sync.get deep-merges object defaults into what's stored
+            const stored = { defaultSpeed: 2.3, genreSpeeds: { Gaming: 1.5 } };
+            chrome.storage.sync.get.mockImplementation((keys, callback) => {
+                if (Array.isArray(keys)) {
+                    callback(
+                        Object.fromEntries(
+                            keys.filter((k) => k in stored).map((k) => [k, stored[k]])
+                        )
+                    );
+                    return;
+                }
+                const out = {};
+                for (const [k, v] of Object.entries(keys)) {
+                    out[k] =
+                        typeof v === 'object' && stored[k]
+                            ? { ...v, ...stored[k] }
+                            : (stored[k] ?? v);
+                }
+                callback(out);
+            });
+
+            const settings = await StorageManager.getSettings();
+            expect(settings.genreSpeeds).toEqual({ Gaming: 1.5 });
+            expect(settings.channelSpeeds).toEqual({});
+        });
+
+        it('fills in the default genres when none were ever saved', async () => {
+            chrome.storage.sync.get.mockImplementation((keys, callback) => callback({}));
+            const settings = await StorageManager.getSettings();
+            expect(settings.genreSpeeds).toEqual({ Music: 1, Comedy: 1 });
+            settings.genreSpeeds.Music = 3;
+            expect(DEFAULT_GENRE_SPEEDS.Music).toBe(1);
+        });
+
         it('should return default settings when storage is empty', (done) => {
             chrome.storage.sync.get.mockImplementation((defaults, callback) => {
                 callback(defaults);
