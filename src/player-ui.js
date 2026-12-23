@@ -279,9 +279,10 @@ class PlayerSpeedUI {
             const title = el('span', 'brrr-title', this.ruleDisplayName(row.kind));
             title.title = this.ruleDisplayName(row.kind);
             text.append(title);
-            // A rule that's off shows the default, not the current speed, so
-            // it doesn't move when another rule changes
-            const value = on ? ruleSpeed : settings[STORAGE_KEYS.DEFAULT_SPEED];
+            // A rule that's off shows (and switches on at) normal speed, not the
+            // default or the current speed, so it doesn't move when another
+            // rule changes
+            const value = on ? ruleSpeed : NORMAL_SPEED;
             const stepper = this.stepper(
                 value,
                 (v) => this.saveRule(row.kind, row.key, name, v),
