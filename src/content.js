@@ -137,6 +137,7 @@ class YouTubeSpeedController {
     }
 
     effectiveSpeed() {
+        if (this.source === 'shorts') return NORMAL_SPEED;
         return this.userSpeed !== null ? this.userSpeed : this.targetSpeed;
     }
 
@@ -162,6 +163,9 @@ class YouTubeSpeedController {
         if (!videoId) {
             // Home, search, channel pages: only hover previews play here
             resolved = { speed: await this.getDefaultSpeed(), source: 'default' };
+        } else if (this.isShorts()) {
+            // Shorts always play at normal speed: no rule or default applies
+            resolved = { speed: NORMAL_SPEED, source: 'shorts' };
         } else {
             const settings = await this.getSettings();
             if (token !== this.refreshToken) return;

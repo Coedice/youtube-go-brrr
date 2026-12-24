@@ -167,24 +167,61 @@ describe('YouTubeSpeedController', () => {
     });
 
     it('keeps the previous speed while the next video is still being looked up', async () => {
-        setUrl('/shorts/CCCCCCCCCCC');
-        document.body.innerHTML = `
-            <ytd-reel-video-renderer is-active>
-                <yt-reel-channel-bar-view-model><a>@someone</a></yt-reel-channel-bar-view-model>
-                <video id="short"></video>
-            </ytd-reel-video-renderer>`;
+        setUrl('/watch?v=AAAAAAAAAAA');
+        document.body.innerHTML = watchPage({ id: 'AAAAAAAAAAA', genre: 'Education', author: 'Veritasium' });
         const controller = await settle(load());
-        const video = document.getElementById('short');
+        const video = document.getElementById('main');
         expect(video.playbackRate).toBe(2.3);
 
-        // Swipe: URL changes before the next Short's channel is rendered
-        setUrl('/shorts/DDDDDDDDDDD');
-        document.querySelector('yt-reel-channel-bar-view-model').innerHTML = '';
+        // Autoplay: URL changes before the next video's details are rendered
+        setUrl('/watch?v=BBBBBBBBBBB');
+        document.querySelector('ytd-watch-flexy').setAttribute('video-id', 'BBBBBBBBBBB');
         document.dispatchEvent(new Event('yt-navigate-finish'));
         video.playbackRate = 1; // player reset for the new media
         video.dispatchEvent(new Event('ratechange'));
         expect(video.playbackRate).toBe(2.3);
         controller.refreshToken++; // abandon the pending lookup
+    });
+
+    it('always plays Shorts at normal speed, whatever the rules say', async () => {
+        storage.channelSpeeds = { '@someone': 3 };
+        storage.videoSpeeds = { CCCCCCCCCCC: 2 };
+        setUrl('/shorts/CCCCCCCCCCC');
+        document.body.innerHTML = `
+            <ytd-reel-video-renderer is-active>
+                <yt-reel-channel-bar-view-model><a href="/@someone/shorts">@someone</a></yt-reel-channel-bar-view-model>
+                <video id="short"></video>
+            </ytd-reel-video-renderer>`;
+        const controller = await settle(load());
+        const video = document.getElementById('short');
+        expect(video.playbackRate).toBe(1);
+        expect(video.defaultPlaybackRate).toBe(1);
+        expect(controller.source).toBe('shorts');
+
+        // Not even a by-hand speed changes it
+        controller.setManualSpeed(2);
+        expect(video.playbackRate).toBe(1);
+    });
+
+    it('drops to normal speed when moving from a video to a Short, and back after', async () => {
+        setUrl('/watch?v=AAAAAAAAAAA');
+        document.body.innerHTML = watchPage({ id: 'AAAAAAAAAAA', genre: 'Education', author: 'Veritasium' });
+        const controller = await settle(load());
+        const video = document.getElementById('main');
+        expect(video.playbackRate).toBe(2.3);
+
+        setUrl('/shorts/CCCCCCCCCCC');
+        document.dispatchEvent(new Event('yt-navigate-finish'));
+        await settle(controller);
+        expect(video.playbackRate).toBe(1);
+        video.playbackRate = 2; // anything else that tries to speed it up
+        video.dispatchEvent(new Event('ratechange'));
+        expect(video.playbackRate).toBe(1);
+
+        setUrl('/watch?v=AAAAAAAAAAA');
+        document.dispatchEvent(new Event('yt-navigate-finish'));
+        await settle(controller);
+        expect(video.playbackRate).toBe(2.3);
     });
 
     it('sets defaultPlaybackRate so a silent media reset keeps the speed', async () => {
