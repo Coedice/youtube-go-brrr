@@ -26,6 +26,7 @@ const SOURCE_LABELS = {
     genre: 'From the genre rule',
     default: 'From the default',
     disabled: 'Turned off for this video',
+    shorts: 'Shorts always play at normal speed',
     manual: 'Set by hand for this video',
 };
 
