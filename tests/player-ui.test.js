@@ -344,4 +344,41 @@ describe('PlayerSpeedUI', () => {
         await settle();
         expect(button()).toBeNull();
     });
+
+    describe('close tab when the video ends', () => {
+        const closeSwitch = () => row('close-tab').querySelector('[role="switch"]');
+
+        async function openPanel() {
+            load();
+            await settle();
+            button().click();
+            await settle();
+        }
+
+        it('shows the setting on, by default', async () => {
+            await openPanel();
+            expect(row('close-tab').textContent).toContain('Close tab when the video ends');
+            expect(closeSwitch().getAttribute('aria-checked')).toBe('true');
+        });
+
+        it('turns it off and on without touching a speed set by hand', async () => {
+            await openPanel();
+            controller.setManualSpeed(1.5);
+            closeSwitch().click();
+            await settle();
+            expect(storage.closeTabOnEnd).toBe(false);
+            expect(closeSwitch().getAttribute('aria-checked')).toBe('false');
+            expect(controller.userSpeed).toBe(1.5);
+
+            closeSwitch().click();
+            await settle();
+            expect(storage.closeTabOnEnd).toBe(true);
+        });
+
+        it('shows a stored off setting as off', async () => {
+            storage.closeTabOnEnd = false;
+            await openPanel();
+            expect(closeSwitch().getAttribute('aria-checked')).toBe('false');
+        });
+    });
 });

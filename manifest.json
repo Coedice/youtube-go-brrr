@@ -1,8 +1,8 @@
 {
     "manifest_version": 3,
     "name": "YouTube Go Brrr",
-    "version": "1.0.0",
-    "description": "Speed up YouTube videos with customizable speeds by default, genre, and channel",
+    "version": "1.1.0",
+    "description": "Speed up YouTube videos with customizable speeds by default, genre, and channel, and close the tab when a video ends",
     "permissions": ["storage"],
     "host_permissions": ["*://youtube.com/*", "*://www.youtube.com/*"],
     "background": {
@@ -11,7 +11,7 @@
     "content_scripts": [
         {
             "matches": ["*://youtube.com/*", "*://www.youtube.com/*"],
-            "js": ["src/constants.js", "src/content.js", "src/player-ui.js"],
+            "js": ["src/constants.js", "src/content.js", "src/auto-close.js", "src/player-ui.js"],
             "css": ["src/player-ui.css"],
             "run_at": "document_idle"
         }

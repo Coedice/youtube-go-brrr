@@ -21,6 +21,7 @@ chrome.runtime.onInstalled.addListener((details) => {
         defaultSettings[STORAGE_KEYS.GENRE_SPEEDS] = DEFAULT_GENRE_SPEEDS;
         defaultSettings[STORAGE_KEYS.CHANNEL_SPEEDS] = DEFAULT_CHANNEL_SPEEDS;
         defaultSettings[STORAGE_KEYS.DISABLED_VIDEO_IDS] = DEFAULT_DISABLED_VIDEO_IDS;
+        defaultSettings[STORAGE_KEYS.CLOSE_TAB_ON_END] = DEFAULT_CLOSE_TAB_ON_END;
 
         chrome.storage.sync.set(defaultSettings);
     }
@@ -41,4 +42,27 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         });
         return true;
     }
+
+    if (request.action === MESSAGE_ACTIONS.CLOSE_TAB) {
+        closeFinishedTab(sender.tab).then((closed) => sendResponse({ closed }));
+        return true;
+    }
 });
+
+/**
+ * Close the tab a finished video played in, unless it is the last tab in its
+ * window (closing that would close the window) or pinned. chrome.tabs.query
+ * and chrome.tabs.remove need no "tabs" permission: that only unlocks URLs
+ * and titles, which this doesn't read.
+ */
+async function closeFinishedTab(tab) {
+    if (!tab || tab.id === undefined || tab.pinned) return false;
+    const tabs = await chrome.tabs.query({ windowId: tab.windowId });
+    if (tabs.length < 2) return false;
+    await chrome.tabs.remove(tab.id);
+    return true;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { closeFinishedTab };
+}
