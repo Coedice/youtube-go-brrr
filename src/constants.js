@@ -11,6 +11,8 @@ const DEFAULT_GENRE_SPEEDS = {
 const DEFAULT_CHANNEL_SPEEDS = {};
 const DEFAULT_VIDEO_SPEEDS = {};
 const DEFAULT_DISABLED_VIDEO_IDS = {};
+// Close the tab when a video finishes (never the last tab in a window)
+const DEFAULT_CLOSE_TAB_ON_END = true;
 
 // Speed Limits
 const MIN_SPEED = 0.25;
@@ -30,6 +32,23 @@ const MEDIA_LOAD_WINDOW = 3000;
 // Media events that mean a video has (re)loaded or started playing
 const MEDIA_LOAD_EVENTS = ['emptied', 'loadstart', 'loadedmetadata', 'canplay', 'playing'];
 
+// Closing the tab at the end of a video.
+// A video counts as finished within this many seconds of its end: SponsorBlock
+// skips an end segment by seeking to the very end, and YouTube's player never
+// fires 'ended' after that seek (it flashes ended-mode, then restarts at 0).
+const END_TOLERANCE = 0.5;
+// Wait this long after the end before closing, so an autoplay countdown or a
+// playlist's next video has time to show up
+const END_SETTLE_DELAY = 1500;
+// With autoplay on, keep looking for YouTube's "Up next" countdown this long
+// (it appears about half a second after the end) before closing
+const AUTOPLAY_COUNTDOWN_WAIT = 3000;
+const AUTOPLAY_POLL_INTERVAL = 250;
+// Media events that can mean playback just reached (or was moved to) the end
+const END_EVENTS = ['ended', 'pause', 'waiting', 'seeked', 'timeupdate'];
+// The content's duration may differ from the one seen while arming by a frame
+const DURATION_MATCH_TOLERANCE = 1;
+
 // Playback rates closer than this count as equal
 const SPEED_EPSILON = 0.001;
 
@@ -46,6 +65,7 @@ const STORAGE_KEYS = {
     CHANNEL_SPEEDS: 'channelSpeeds',
     VIDEO_SPEEDS: 'videoSpeeds',
     DISABLED_VIDEO_IDS: 'disabledVideoIds',
+    CLOSE_TAB_ON_END: 'closeTabOnEnd',
 };
 
 // Storage Area
@@ -63,6 +83,7 @@ const MESSAGE_ACTIONS = {
     GET_GENRE_INFO: 'getGenreInfo',
     GET_SETTINGS: 'getSettings',
     UPDATE_SETTINGS: 'updateSettings',
+    CLOSE_TAB: 'closeTab',
 };
 
 // Regex Patterns
@@ -91,6 +112,15 @@ const SELECTORS = {
     PLAYER: '#movie_player',
     PLAYER_SETTINGS_BUTTON: '.ytp-settings-button',
     PLAYER_CHROME_BOTTOM: '.ytp-chrome-bottom',
+    // Classes on #movie_player while an ad plays, and for live streams
+    PLAYER_AD: '.ad-showing, .ad-interrupting',
+    PLAYER_LIVE: '.ytp-live',
+    // Autoplay: the toggle in the player bar and the end-screen countdown
+    AUTONAV_TOGGLE: '.ytp-autonav-toggle-button',
+    AUTONAV_COUNTDOWN: '.ytp-autonav-endscreen-countdown-overlay',
+    // Playlist panel: the video playing now, and the videos after it
+    PLAYLIST_PANEL: 'ytd-playlist-panel-renderer',
+    PLAYLIST_ITEM: 'ytd-playlist-panel-video-renderer',
     WATCH_CHANNEL: [
         'ytd-watch-metadata #owner ytd-channel-name a',
         'ytd-video-owner-renderer ytd-channel-name a',
@@ -123,6 +153,7 @@ function readSettings(callback) {
         [STORAGE_KEYS.CHANNEL_SPEEDS]: DEFAULT_CHANNEL_SPEEDS,
         [STORAGE_KEYS.VIDEO_SPEEDS]: DEFAULT_VIDEO_SPEEDS,
         [STORAGE_KEYS.DISABLED_VIDEO_IDS]: DEFAULT_DISABLED_VIDEO_IDS,
+        [STORAGE_KEYS.CLOSE_TAB_ON_END]: DEFAULT_CLOSE_TAB_ON_END,
     };
     const fill = (stored) => {
         const out = {};
@@ -144,6 +175,7 @@ const EXPORTED_CONSTANTS = {
     DEFAULT_CHANNEL_SPEEDS,
     DEFAULT_VIDEO_SPEEDS,
     DEFAULT_DISABLED_VIDEO_IDS,
+    DEFAULT_CLOSE_TAB_ON_END,
     MIN_SPEED,
     MAX_SPEED,
     SPEED_STEP,
@@ -154,6 +186,12 @@ const EXPORTED_CONSTANTS = {
     STATUS_MESSAGE_TIMEOUT,
     MEDIA_LOAD_WINDOW,
     MEDIA_LOAD_EVENTS,
+    END_TOLERANCE,
+    END_SETTLE_DELAY,
+    AUTOPLAY_COUNTDOWN_WAIT,
+    AUTOPLAY_POLL_INTERVAL,
+    END_EVENTS,
+    DURATION_MATCH_TOLERANCE,
     SPEED_EPSILON,
     PANEL_EDGE_GAP,
     VIDEO_ID_DISPLAY_LENGTH,

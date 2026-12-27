@@ -1,6 +1,6 @@
 {
   "name": "youtube-brrr",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Chrome extension to speed up YouTube videos with customizable speeds",
   "scripts": {
     "test": "jest",

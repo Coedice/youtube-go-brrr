@@ -2,7 +2,7 @@
  * Player bar UI - a speed button in YouTube's own control bar, next to the
  * settings gear, that opens a panel styled like YouTube's settings menu.
  * From there the speed for this video, channel, genre and the default can be
- * changed.
+ * changed, along with whether the tab closes when the video ends.
  *
  * Needs content.js to have created window.__youtubeGoBrrr first.
  */
@@ -318,6 +318,23 @@ class PlayerSpeedUI {
         );
         this.panel.append(def);
 
+        // Close the tab when the video ends (see auto-close.js)
+        const closeOn = settings[STORAGE_KEYS.CLOSE_TAB_ON_END] !== false;
+        const closeRow = el('div', 'brrr-row brrr-rule brrr-option');
+        closeRow.dataset.kind = 'close-tab';
+        const closeText = el('div', 'brrr-label');
+        closeText.append(
+            el('span', 'brrr-sub', 'Unless it’s the last tab or more will play'),
+            el('span', 'brrr-title', 'Close tab when the video ends')
+        );
+        closeRow.append(
+            closeText,
+            this.toggleSwitch(closeOn, 'Close tab when the video ends', (checked) =>
+                this.saveOption(STORAGE_KEYS.CLOSE_TAB_ON_END, checked)
+            )
+        );
+        this.panel.append(closeRow);
+
         this.position();
     }
 
@@ -384,6 +401,15 @@ class PlayerSpeedUI {
     async saveDefault(speed) {
         if (!this.alive()) return;
         await this.write({ [STORAGE_KEYS.DEFAULT_SPEED]: speed });
+    }
+
+    // A setting that isn't a speed rule: save it without re-applying rules,
+    // which would drop a speed set by hand
+    async saveOption(key, value) {
+        if (!this.alive()) return;
+        await new Promise((resolve) => chrome.storage.sync.set({ [key]: value }, resolve));
+        this.settings = { ...(this.settings || {}), [key]: value };
+        if (this.isOpen()) this.render();
     }
 
     async write(changes) {

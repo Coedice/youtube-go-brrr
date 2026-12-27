@@ -190,4 +190,48 @@ describe('background service worker', () => {
             })
         );
     });
+
+    describe('closing a finished tab', () => {
+        function loadWithTabs(tabsInWindow) {
+            chrome.tabs = {
+                query: jest.fn(async () => tabsInWindow),
+                remove: jest.fn(async () => {}),
+            };
+            jest.isolateModules(() => {
+                require('../src/background.js');
+            });
+        }
+
+        function ask(tab) {
+            return new Promise((resolve) => {
+                const isAsync = onMessageListener({ action: 'closeTab' }, { tab }, resolve);
+                expect(isAsync).toBe(true);
+            });
+        }
+
+        it('closes the tab when its window has other tabs', async () => {
+            loadWithTabs([{ id: 1 }, { id: 2 }]);
+            expect(await ask({ id: 2, windowId: 9, pinned: false })).toEqual({ closed: true });
+            expect(chrome.tabs.query).toHaveBeenCalledWith({ windowId: 9 });
+            expect(chrome.tabs.remove).toHaveBeenCalledWith(2);
+        });
+
+        it('never closes the last tab in a window', async () => {
+            loadWithTabs([{ id: 2 }]);
+            expect(await ask({ id: 2, windowId: 9, pinned: false })).toEqual({ closed: false });
+            expect(chrome.tabs.remove).not.toHaveBeenCalled();
+        });
+
+        it('never closes a pinned tab', async () => {
+            loadWithTabs([{ id: 1 }, { id: 2 }]);
+            expect(await ask({ id: 2, windowId: 9, pinned: true })).toEqual({ closed: false });
+            expect(chrome.tabs.remove).not.toHaveBeenCalled();
+        });
+
+        it('ignores a message that did not come from a tab', async () => {
+            loadWithTabs([{ id: 1 }, { id: 2 }]);
+            expect(await ask(undefined)).toEqual({ closed: false });
+            expect(chrome.tabs.remove).not.toHaveBeenCalled();
+        });
+    });
 });
