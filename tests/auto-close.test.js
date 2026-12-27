@@ -1,7 +1,7 @@
 /**
  * Tests for closing the tab when a video finishes.
  *
- * The SponsorBlock case is the one that broke Gavin's userscript: skipping an
+ * The SponsorBlock case is the one a plain 'ended' listener misses: skipping an
  * outro that runs to the end pauses the video, seeks to its duration and
  * calls play(). YouTube fires pause/seeking/waiting at the end but no 'ended'.
  */

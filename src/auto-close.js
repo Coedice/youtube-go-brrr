@@ -149,7 +149,7 @@ class EndOfVideoCloser {
             if (current === -1) return true;
             if (current < items.length - 1) return true;
         }
-        // An end screen hidden by another extension (YouTube Customizer)
+        // An end screen hidden by another extension
         // counts as no countdown
         return this.isAutoplayOn() && isShown(document.querySelector(SELECTORS.AUTONAV_COUNTDOWN));
     }
