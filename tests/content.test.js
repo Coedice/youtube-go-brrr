@@ -79,7 +79,9 @@ describe('YouTubeSpeedController', () => {
                 sync: {
                     get: jest.fn((defaults, cb) => cb({ ...defaults, ...storage })),
                     set: jest.fn(),
+                    remove: jest.fn(),
                 },
+                local: { get: jest.fn((keys, cb) => cb({})), set: jest.fn((d, cb) => cb && cb()) },
             },
         };
         require('../src/constants.js');

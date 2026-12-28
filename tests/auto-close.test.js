@@ -70,7 +70,12 @@ describe('EndOfVideoCloser', () => {
         global.chrome = {
             runtime: { id: 'test-extension', lastError: null, sendMessage },
             storage: {
-                sync: { get: jest.fn((keys, cb) => cb({ ...storage })), set: jest.fn() },
+                sync: {
+                    get: jest.fn((keys, cb) => cb({ ...storage })),
+                    set: jest.fn(),
+                    remove: jest.fn(),
+                },
+                local: { get: jest.fn((keys, cb) => cb({})), set: jest.fn((d, cb) => cb && cb()) },
             },
         };
         require('../src/constants.js');

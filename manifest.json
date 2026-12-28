@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "YouTube Go Brrr",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "Speed up YouTube videos with customizable speeds by default, genre, and channel, and close the tab when a video ends",
     "permissions": ["storage"],
     "host_permissions": ["*://youtube.com/*", "*://www.youtube.com/*"],

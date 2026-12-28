@@ -139,6 +139,21 @@ const DOM_EVENTS = {
     YT_NAVIGATE_FINISH: 'yt-navigate-finish',
 };
 
+// Per-video settings gain an entry for every video, and Chrome caps each
+// storage.sync item at 8 KB (about 450 video rules), refusing saves beyond
+// that. So they live in storage.local, which has no per-item cap. They only
+// matter on the computer where the video is watched anyway.
+const LOCAL_KEYS = ['videoSpeeds', 'disabledVideoIds'];
+
+function storageAreaFor(key) {
+    return LOCAL_KEYS.includes(key) ? 'local' : 'sync';
+}
+
+// True for a storage change that can affect the settings
+function isSettingsArea(areaName) {
+    return areaName === 'sync' || areaName === 'local';
+}
+
 /**
  * Read settings, filling in defaults only for keys that were never saved.
  *
@@ -163,13 +178,70 @@ function readSettings(callback) {
         }
         return out;
     };
-    chrome.storage.sync.get(Object.keys(defaults), (stored) => {
-        callback(chrome.runtime.lastError ? fill({}) : fill(stored), fill({}));
+    // Sync is also asked for the per-video keys, to move any saved there by
+    // older versions
+    chrome.storage.sync.get(Object.keys(defaults), (syncStored) => {
+        const synced = chrome.runtime.lastError ? {} : syncStored || {};
+        chrome.storage.local.get(LOCAL_KEYS, (localStored) => {
+            const local = chrome.runtime.lastError ? {} : localStored || {};
+            const stored = { ...synced };
+            const legacy = {};
+            for (const key of LOCAL_KEYS) {
+                if (synced[key]) legacy[key] = synced[key];
+                if (synced[key] || local[key])
+                    stored[key] = { ...(synced[key] || {}), ...(local[key] || {}) };
+                else delete stored[key];
+            }
+            if (Object.keys(legacy).length) moveToLocal(legacy);
+            callback(fill(stored), fill({}));
+        });
     });
+}
+
+// Move per-video settings from sync to local, keeping anything already in
+// local, then clear them from sync so they stop counting against its quota.
+function moveToLocal(legacy) {
+    chrome.storage.local.get(Object.keys(legacy), (current) => {
+        if (chrome.runtime.lastError) return;
+        const merged = {};
+        for (const [key, value] of Object.entries(legacy))
+            merged[key] = { ...value, ...((current || {})[key] || {}) };
+        chrome.storage.local.set(merged, () => {
+            if (!chrome.runtime.lastError) chrome.storage.sync.remove(Object.keys(legacy));
+        });
+    });
+}
+
+/**
+ * Save settings, each to its own storage area. Rejects with Chrome's reason
+ * if it refuses, rather than failing silently.
+ */
+function writeSettings(changes) {
+    const byArea = {};
+    for (const [key, value] of Object.entries(changes)) {
+        const area = storageAreaFor(key);
+        (byArea[area] = byArea[area] || {})[key] = value;
+    }
+    return Promise.all(
+        Object.entries(byArea).map(
+            ([area, values]) =>
+                new Promise((resolve, reject) => {
+                    chrome.storage[area].set(values, () => {
+                        const error = chrome.runtime.lastError;
+                        if (error) reject(new Error(error.message || String(error)));
+                        else resolve();
+                    });
+                })
+        )
+    );
 }
 
 const EXPORTED_CONSTANTS = {
     readSettings,
+    writeSettings,
+    isSettingsArea,
+    storageAreaFor,
+    LOCAL_KEYS,
     DEFAULT_SPEED,
     DEFAULT_GENRE_SPEEDS,
     DEFAULT_CHANNEL_SPEEDS,
