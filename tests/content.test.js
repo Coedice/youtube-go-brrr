@@ -168,7 +168,11 @@ describe('YouTubeSpeedController', () => {
 
     it('keeps the previous speed while the next video is still being looked up', async () => {
         setUrl('/watch?v=AAAAAAAAAAA');
-        document.body.innerHTML = watchPage({ id: 'AAAAAAAAAAA', genre: 'Education', author: 'Veritasium' });
+        document.body.innerHTML = watchPage({
+            id: 'AAAAAAAAAAA',
+            genre: 'Education',
+            author: 'Veritasium',
+        });
         const controller = await settle(load());
         const video = document.getElementById('main');
         expect(video.playbackRate).toBe(2.3);
@@ -205,7 +209,11 @@ describe('YouTubeSpeedController', () => {
 
     it('drops to normal speed when moving from a video to a Short, and back after', async () => {
         setUrl('/watch?v=AAAAAAAAAAA');
-        document.body.innerHTML = watchPage({ id: 'AAAAAAAAAAA', genre: 'Education', author: 'Veritasium' });
+        document.body.innerHTML = watchPage({
+            id: 'AAAAAAAAAAA',
+            genre: 'Education',
+            author: 'Veritasium',
+        });
         const controller = await settle(load());
         const video = document.getElementById('main');
         expect(video.playbackRate).toBe(2.3);

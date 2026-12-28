@@ -47,17 +47,6 @@
     box-sizing: border-box;
 }
 
-.brrr-now {
-    margin-bottom: 4px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.15);
-    padding-bottom: 8px;
-}
-
-.brrr-now .brrr-title {
-    font-size: 16px;
-    font-weight: 500;
-}
-
 .brrr-option {
     margin-top: 4px;
     border-top: 1px solid rgba(255, 255, 255, 0.15);

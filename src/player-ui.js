@@ -2,7 +2,8 @@
  * Player bar UI - a speed button in YouTube's own control bar, next to the
  * settings gear, that opens a panel styled like YouTube's settings menu.
  * From there the speed for this video, channel, genre and the default can be
- * changed, along with whether the tab closes when the video ends.
+ * changed, along with whether the tab closes when the video ends. To change
+ * the speed of just this video, switch on its rule.
  *
  * Needs content.js to have created window.__youtubeGoBrrr first.
  */
@@ -27,7 +28,7 @@ const SOURCE_LABELS = {
     default: 'From the default',
     disabled: 'Turned off for this video',
     shorts: 'Shorts always play at normal speed',
-    manual: 'Set by hand for this video',
+    manual: 'Changed in YouTube’s speed menu',
 };
 
 class PlayerSpeedUI {
@@ -216,8 +217,11 @@ class PlayerSpeedUI {
      * The name a rule of this kind is stored under for the current video.
      */
     ruleName(kind) {
+        const videoId = this.controller.getVideoId();
+        if (kind === 'video') return videoId || null;
         const info = this.controller.info || {};
-        if (kind === 'video') return info.videoId || null;
+        // Info still describing the last video would put its rules here
+        if (info.videoId !== videoId) return null;
         if (kind === 'channel') return info.channel || null;
         if (kind === 'genre') return (info.genres && info.genres[0]) || null;
         return null;
@@ -231,6 +235,7 @@ class PlayerSpeedUI {
     ruleSpeed(kind, key) {
         const rules = (this.settings && this.settings[key]) || {};
         if (kind === 'genre') {
+            if (!this.ruleName('genre')) return undefined;
             // Several genres can match; the slowest wins, as in content.js
             let lowest;
             for (const genre of (this.controller.info && this.controller.info.genres) || []) {
@@ -243,27 +248,32 @@ class PlayerSpeedUI {
         return kind === 'video' ? rules[name] || undefined : lookupRule(rules, name);
     }
 
+    /**
+     * The rule in use, worked out from the rules as saved, so it can never
+     * disagree with the switches. Precedence: this video, then channel, then
+     * genre, then the default.
+     */
+    activeKind() {
+        const c = this.controller;
+        if (c.userSpeed !== null) return 'manual';
+        if (c.source === 'shorts' || c.source === 'disabled') return c.source;
+        if (!this.settings) return c.source;
+        return c.resolveSpeed(
+            {
+                videoId: this.ruleName('video'),
+                channel: this.ruleName('channel'),
+                genres: this.ruleName('genre') ? c.info.genres || [] : [],
+            },
+            this.settings
+        ).source;
+    }
+
     render() {
         if (!this.panel) return;
         const settings = this.settings;
-        const source = this.sourceKey();
-        const speed = this.controller.effectiveSpeed() || this.currentSpeed();
         this.panel.textContent = '';
-
-        // Speed for right now, like YouTube's own speed menu
-        const now = el('div', 'brrr-row brrr-now');
-        const nowText = el('div', 'brrr-label');
-        nowText.append(el('span', 'brrr-title', 'Speed'));
-        if (SOURCE_LABELS[source]) {
-            nowText.append(el('span', 'brrr-sub', SOURCE_LABELS[source]));
-        }
-        now.append(
-            nowText,
-            this.stepper(speed, (value) => this.controller.setManualSpeed(value), 'Speed now')
-        );
-        this.panel.append(now);
-
         if (!settings) return;
+        const source = this.activeKind();
 
         for (const row of RULE_ROWS) {
             const name = this.ruleName(row.kind);
