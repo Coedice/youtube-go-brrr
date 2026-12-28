@@ -179,3 +179,9 @@
 #movie_player.brrr-panel-open .ytp-chrome-bottom {
     opacity: 1 !important;
 }
+
+.brrr-error {
+    margin: 4px 12px 6px 16px;
+    color: #ff8a80;
+    font-size: 12px;
+}

@@ -8,6 +8,11 @@ global.chrome = {
         sync: {
             get: jest.fn(),
             set: jest.fn(),
+            remove: jest.fn(),
+        },
+        local: {
+            get: jest.fn((keys, cb) => cb({})),
+            set: jest.fn((d, cb) => cb && cb()),
         },
     },
     runtime: {

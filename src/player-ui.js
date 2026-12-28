@@ -37,6 +37,7 @@ class PlayerSpeedUI {
         this.button = null;
         this.panel = null;
         this.settings = null;
+        this.error = null;
         this.pending = false;
 
         this.onDocumentPointerDown = (e) => this.handleOutsideClick(e);
@@ -50,7 +51,7 @@ class PlayerSpeedUI {
 
         controller.subscribe(() => this.update());
         chrome.storage.onChanged.addListener((changes, areaName) => {
-            if (areaName === STORAGE_AREA && this.isOpen()) this.loadSettings();
+            if (isSettingsArea(areaName) && this.isOpen()) this.loadSettings();
         });
 
         // YouTube builds and rebuilds the player controls as it likes, so keep
@@ -274,6 +275,11 @@ class PlayerSpeedUI {
         this.panel.textContent = '';
         if (!settings) return;
         const source = this.activeKind();
+        if (this.error) {
+            const err = el('div', 'brrr-error', this.error);
+            err.setAttribute('role', 'alert');
+            this.panel.append(err);
+        }
 
         for (const row of RULE_ROWS) {
             const name = this.ruleName(row.kind);
@@ -417,13 +423,27 @@ class PlayerSpeedUI {
     // which would drop a speed set by hand
     async saveOption(key, value) {
         if (!this.alive()) return;
-        await new Promise((resolve) => chrome.storage.sync.set({ [key]: value }, resolve));
+        if (!(await this.save({ [key]: value }))) return;
         this.settings = { ...(this.settings || {}), [key]: value };
         if (this.isOpen()) this.render();
     }
 
+    // Save, or show why Chrome refused, and put the switches back to what's
+    // really stored
+    async save(changes) {
+        try {
+            await writeSettings(changes);
+            this.error = null;
+            return true;
+        } catch (e) {
+            this.error = `Couldn’t save: ${e.message}`;
+            await this.loadSettings();
+            return false;
+        }
+    }
+
     async write(changes) {
-        await new Promise((resolve) => chrome.storage.sync.set(changes, resolve));
+        if (!(await this.save(changes))) return;
         this.settings = { ...(this.settings || {}), ...changes };
         // A rule just changed: it wins over a speed set by hand
         await this.controller.reapply();

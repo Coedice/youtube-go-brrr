@@ -36,7 +36,7 @@ class YouTubeSpeedController {
         );
 
         chrome.storage.onChanged.addListener((changes, areaName) => {
-            if (areaName === STORAGE_AREA) {
+            if (isSettingsArea(areaName)) {
                 this.refresh();
             }
         });

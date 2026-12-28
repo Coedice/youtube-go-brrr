@@ -32,6 +32,8 @@ function page({ id, genre, author }) {
 describe('PlayerSpeedUI', () => {
     let storage;
     let storageListeners;
+    let localStore;
+    let refuseLocal;
     let ui;
     let controller;
 
@@ -62,7 +64,15 @@ describe('PlayerSpeedUI', () => {
             videoSpeeds: {},
             disabledVideoIds: {},
         };
+        localStore = {};
+        refuseLocal = null;
         storageListeners = [];
+        const pick = (store, keys) =>
+            JSON.parse(
+                JSON.stringify(
+                    Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]]))
+                )
+            );
         global.chrome = {
             runtime: {
                 id: 'test-extension',
@@ -72,13 +82,30 @@ describe('PlayerSpeedUI', () => {
             storage: {
                 onChanged: { addListener: jest.fn((cb) => storageListeners.push(cb)) },
                 sync: {
-                    get: jest.fn((defaults, cb) =>
-                        cb(JSON.parse(JSON.stringify({ ...defaults, ...storage })))
-                    ),
+                    get: jest.fn((keys, cb) => cb(pick(storage, keys))),
                     set: jest.fn((changes, cb) => {
                         Object.assign(storage, changes);
                         if (cb) cb();
                         for (const l of storageListeners) l(changes, 'sync');
+                    }),
+                    remove: jest.fn((keys, cb) => {
+                        for (const k of [].concat(keys)) delete storage[k];
+                        if (cb) cb();
+                    }),
+                },
+                // Per-video settings live here (no 8 KB per-item cap)
+                local: {
+                    get: jest.fn((keys, cb) => cb(pick(localStore, keys))),
+                    set: jest.fn((changes, cb) => {
+                        if (refuseLocal) {
+                            chrome.runtime.lastError = { message: refuseLocal };
+                            if (cb) cb();
+                            chrome.runtime.lastError = null;
+                            return;
+                        }
+                        Object.assign(localStore, changes);
+                        if (cb) cb();
+                        for (const l of storageListeners) l(changes, 'local');
                     }),
                 },
             },
@@ -229,11 +256,11 @@ describe('PlayerSpeedUI', () => {
         row('video').querySelector('.brrr-switch').click();
         await settle();
         // Starts at 1× until adjusted
-        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 1 });
+        expect(localStore.videoSpeeds).toEqual({ AAAAAAAAAAA: 1 });
         expect(video().playbackRate).toBe(1);
         row('video').querySelectorAll('.brrr-step')[1].click();
         await settle();
-        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 1.1 });
+        expect(localStore.videoSpeeds).toEqual({ AAAAAAAAAAA: 1.1 });
         expect(video().playbackRate).toBe(1.1);
     });
 
@@ -262,7 +289,7 @@ describe('PlayerSpeedUI', () => {
         await settle();
         row('video').querySelectorAll('.brrr-step')[1].click();
         await settle();
-        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 1.1 });
+        expect(localStore.videoSpeeds).toEqual({ AAAAAAAAAAA: 1.1 });
         expect(video().playbackRate).toBe(1.1);
         expect(button().textContent).toBe('1.1×');
         expect(row('video').classList.contains('brrr-active')).toBe(true);
@@ -280,7 +307,7 @@ describe('PlayerSpeedUI', () => {
         expect(video().playbackRate).toBe(2.4);
         row('video').querySelector('.brrr-switch').click();
         await settle();
-        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 1 });
+        expect(localStore.videoSpeeds).toEqual({ AAAAAAAAAAA: 1 });
         expect(row('video').classList.contains('brrr-active')).toBe(true);
         expect(row('channel').classList.contains('brrr-active')).toBe(false);
         expect(video().playbackRate).toBe(1);
@@ -307,6 +334,25 @@ describe('PlayerSpeedUI', () => {
         expect(video().playbackRate).toBe(2);
     });
 
+    it('when Chrome refuses the save, says so and leaves the switch off', async () => {
+        storage.channelSpeeds = { 'Rick Astley': 2.4 };
+        refuseLocal = 'QUOTA_BYTES quota exceeded';
+        load();
+        await settle();
+        button().click();
+        await settle();
+        row('video').querySelector('.brrr-switch').click();
+        await settle();
+        expect(panel().querySelector('.brrr-error').textContent).toContain(
+            'QUOTA_BYTES quota exceeded'
+        );
+        expect(row('video').querySelector('.brrr-switch').getAttribute('aria-checked')).toBe(
+            'false'
+        );
+        expect(row('channel').classList.contains('brrr-active')).toBe(true);
+        expect(video().playbackRate).toBe(2.4);
+    });
+
     it('right after moving to another video, its rule is saved under the new video', async () => {
         storage.channelSpeeds = { 'Rick Astley': 2.4 };
         load();
@@ -321,7 +367,7 @@ describe('PlayerSpeedUI', () => {
         expect(row('channel')).toBeNull();
         row('video').querySelector('.brrr-switch').click();
         await settle();
-        expect(storage.videoSpeeds).toEqual({ BBBBBBBBBBB: 1 });
+        expect(localStore.videoSpeeds).toEqual({ BBBBBBBBBBB: 1 });
         expect(row('video').classList.contains('brrr-active')).toBe(true);
     });
 
@@ -443,5 +489,120 @@ describe('PlayerSpeedUI', () => {
             await openPanel();
             expect(closeSwitch().getAttribute('aria-checked')).toBe('false');
         });
+    });
+});
+
+describe('Per-video settings storage', () => {
+    let sync;
+    let local;
+    let listeners;
+
+    function setup({ refuse = null } = {}) {
+        jest.resetModules();
+        listeners = [];
+        const pick = (store, keys) =>
+            JSON.parse(
+                JSON.stringify(
+                    Object.fromEntries(keys.filter((k) => k in store).map((k) => [k, store[k]]))
+                )
+            );
+        global.chrome = {
+            runtime: { id: 'x', lastError: null },
+            storage: {
+                onChanged: { addListener: (cb) => listeners.push(cb) },
+                sync: {
+                    get: jest.fn((keys, cb) => cb(pick(sync, keys))),
+                    set: jest.fn((c, cb) => {
+                        // Chrome's real per-item cap for storage.sync
+                        const tooBig = Object.entries(c).some(
+                            ([k, v]) => (k + JSON.stringify(v)).length > 8192
+                        );
+                        if (tooBig)
+                            chrome.runtime.lastError = {
+                                message: 'Resource::kQuotaBytesPerItem quota exceeded',
+                            };
+                        else Object.assign(sync, c);
+                        if (cb) cb();
+                        chrome.runtime.lastError = null;
+                    }),
+                    remove: jest.fn((keys, cb) => {
+                        for (const k of [].concat(keys)) delete sync[k];
+                        if (cb) cb();
+                    }),
+                },
+                local: {
+                    get: jest.fn((keys, cb) => cb(pick(local, keys))),
+                    set: jest.fn((c, cb) => {
+                        if (refuse) chrome.runtime.lastError = { message: refuse };
+                        else Object.assign(local, c);
+                        if (cb) cb();
+                        chrome.runtime.lastError = null;
+                    }),
+                },
+            },
+        };
+        require('../src/constants.js');
+    }
+
+    const settle = async () => {
+        for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
+    };
+    const read = () => new Promise((resolve) => readSettings(resolve));
+
+    function manyRules(n) {
+        const rules = {};
+        for (let i = 0; i < n; i++) rules[`v${String(i).padStart(10, '0')}`] = 1.5;
+        return rules;
+    }
+
+    it('moves rules saved in sync by older versions to local, keeping newer local ones', async () => {
+        sync = {
+            defaultSpeed: 2,
+            videoSpeeds: { OLD00000001: 1.2, BOTH0000001: 1.3 },
+            disabledVideoIds: { OFF00000001: true },
+        };
+        local = { videoSpeeds: { BOTH0000001: 1.9, NEW00000001: 1.1 } };
+        setup();
+        const settings = await read();
+        expect(settings.videoSpeeds).toEqual({
+            OLD00000001: 1.2,
+            BOTH0000001: 1.9,
+            NEW00000001: 1.1,
+        });
+        expect(settings.disabledVideoIds).toEqual({ OFF00000001: true });
+        await settle();
+        expect(local.videoSpeeds).toEqual({ OLD00000001: 1.2, BOTH0000001: 1.9, NEW00000001: 1.1 });
+        expect(local.disabledVideoIds).toEqual({ OFF00000001: true });
+        expect(sync.videoSpeeds).toBeUndefined();
+        expect(sync.disabledVideoIds).toBeUndefined();
+        expect(sync.defaultSpeed).toBe(2);
+    });
+
+    it('saves hundreds of video rules, which sync refuses past 8 KB', async () => {
+        sync = {};
+        local = {};
+        setup();
+        const rules = manyRules(2000);
+        // What used to happen: sync refuses, silently
+        await expect(
+            new Promise((resolve, reject) =>
+                chrome.storage.sync.set({ videoSpeeds: rules }, () =>
+                    chrome.runtime.lastError ? reject() : resolve()
+                )
+            )
+        ).rejects.toBeUndefined();
+        await writeSettings({ videoSpeeds: rules, defaultSpeed: 1.8 });
+        expect(Object.keys(local.videoSpeeds)).toHaveLength(2000);
+        expect(sync.defaultSpeed).toBe(1.8);
+        expect(sync.videoSpeeds).toBeUndefined();
+    });
+
+    it('a refused save rejects with Chrome’s reason', async () => {
+        sync = {};
+        local = {};
+        setup({ refuse: 'QUOTA_BYTES quota exceeded' });
+        await expect(writeSettings({ videoSpeeds: { A: 1 } })).rejects.toThrow(
+            'QUOTA_BYTES quota exceeded'
+        );
     });
 });

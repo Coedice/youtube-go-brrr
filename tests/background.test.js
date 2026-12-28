@@ -32,6 +32,7 @@ describe('background service worker', () => {
                     set: jest.fn((data, cb) => cb && cb()),
                     get: jest.fn((keys, cb) => cb && cb({ defaultSpeed: 1 })),
                 },
+                local: { get: jest.fn((keys, cb) => cb({})), set: jest.fn((d, cb) => cb && cb()) },
             },
         };
 
