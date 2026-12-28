@@ -155,7 +155,11 @@ class YouTubeSpeedController {
             // player's reset during the lookup doesn't drop to 1x
             this.currentVideoId = videoId;
             this.userSpeed = null;
+            // Until the lookup finishes, nothing is known about this video:
+            // the panel must not offer the last video's rules for it
+            this.info = { videoId, channel: null, genres: [] };
             this.openLoadWindow();
+            this.notify();
         }
 
         let resolved;

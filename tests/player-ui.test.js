@@ -251,36 +251,99 @@ describe('PlayerSpeedUI', () => {
         expect(video().playbackRate).toBe(1);
     });
 
-    it('the speed stepper changes this video only, without saving a rule', async () => {
+    it('has no separate speed row: this video’s rule changes just this video', async () => {
         load();
         await settle();
         button().click();
         await settle();
-        panel().querySelectorAll('.brrr-now .brrr-step')[1].click();
+        expect(panel().querySelector('.brrr-now')).toBeNull();
+        expect(panel().textContent).not.toContain('Set by hand');
+        row('video').querySelector('.brrr-switch').click();
         await settle();
+        row('video').querySelectorAll('.brrr-step')[1].click();
+        await settle();
+        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 1.1 });
         expect(video().playbackRate).toBe(1.1);
         expect(button().textContent).toBe('1.1×');
-        expect(panel().querySelector('.brrr-now').textContent).toContain(
-            'Set by hand for this video'
-        );
-        expect(chrome.storage.sync.set).not.toHaveBeenCalled();
+        expect(row('video').classList.contains('brrr-active')).toBe(true);
+    });
+
+    it('this video’s rule wins over the channel, genre and default, even at 1×', async () => {
+        storage.channelSpeeds = { 'Rick Astley': 2.4 };
+        storage.genreSpeeds = { Music: 1.5 };
+        storage.defaultSpeed = 2;
+        load();
+        await settle();
+        button().click();
+        await settle();
+        expect(row('channel').classList.contains('brrr-active')).toBe(true);
+        expect(video().playbackRate).toBe(2.4);
+        row('video').querySelector('.brrr-switch').click();
+        await settle();
+        expect(storage.videoSpeeds).toEqual({ AAAAAAAAAAA: 1 });
+        expect(row('video').classList.contains('brrr-active')).toBe(true);
+        expect(row('channel').classList.contains('brrr-active')).toBe(false);
+        expect(video().playbackRate).toBe(1);
+    });
+
+    it('channel beats genre and genre beats the default', async () => {
+        storage.genreSpeeds = { Music: 1.5 };
+        storage.defaultSpeed = 2;
+        load();
+        await settle();
+        button().click();
+        await settle();
+        expect(row('genre').classList.contains('brrr-active')).toBe(true);
+        expect(video().playbackRate).toBe(1.5);
+        row('channel').querySelector('.brrr-switch').click();
+        await settle();
+        expect(row('channel').classList.contains('brrr-active')).toBe(true);
+        expect(video().playbackRate).toBe(1);
+        storage.genreSpeeds = {};
+        storage.channelSpeeds = {};
+        chrome.storage.sync.set({ genreSpeeds: {}, channelSpeeds: {} });
+        await settle();
+        expect(row('default').classList.contains('brrr-active')).toBe(true);
+        expect(video().playbackRate).toBe(2);
+    });
+
+    it('right after moving to another video, its rule is saved under the new video', async () => {
+        storage.channelSpeeds = { 'Rick Astley': 2.4 };
+        load();
+        await settle();
+        // YouTube has moved on, but its metadata still describes the old video,
+        // so the lookup keeps retrying
+        window.history.replaceState({}, '', '/watch?v=BBBBBBBBBBB');
+        document.dispatchEvent(new Event('yt-navigate-finish'));
+        await settle();
+        button().click();
+        await settle();
+        expect(row('channel')).toBeNull();
+        row('video').querySelector('.brrr-switch').click();
+        await settle();
+        expect(storage.videoSpeeds).toEqual({ BBBBBBBBBBB: 1 });
+        expect(row('video').classList.contains('brrr-active')).toBe(true);
     });
 
     it('clamps and rounds typed speeds', async () => {
+        storage.videoSpeeds = { AAAAAAAAAAA: 1 };
         load();
         await settle();
         button().click();
         await settle();
         // The panel re-renders after each change, so look the input up again
-        const input = () => panel().querySelector('.brrr-now .brrr-input');
+        const input = () => row('video').querySelector('.brrr-input');
         input().value = '99';
         input().dispatchEvent(new Event('change'));
+        await settle();
         expect(video().playbackRate).toBe(MAX_SPEED);
         input().value = '1.234';
         input().dispatchEvent(new Event('change'));
+        await settle();
         expect(video().playbackRate).toBe(1.2);
         input().value = 'abc';
         input().dispatchEvent(new Event('change'));
+        await settle();
         expect(video().playbackRate).toBe(1.2);
         expect(input().value).toBe('1.2×');
     });
